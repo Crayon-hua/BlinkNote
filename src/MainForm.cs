@@ -158,10 +158,43 @@ namespace BlinkNote
         }
     }
 
+    internal sealed class ResizePassThroughPanel : Panel
+    {
+        public Func<Point, bool> ShouldPassThrough { get; set; }
+
+        public ResizePassThroughPanel()
+        {
+            DoubleBuffered = true;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == NativeMethods.WM_NCHITTEST && ShouldPassThrough != null)
+            {
+                Form form = FindForm();
+                if (form != null)
+                {
+                    long lp = m.LParam.ToInt64();
+                    int sx = (short)(lp & 0xFFFF);
+                    int sy = (short)((lp >> 16) & 0xFFFF);
+                    Point formPt = form.PointToClient(new Point(sx, sy));
+                    if (ShouldPassThrough(formPt))
+                    {
+                        m.Result = (IntPtr)NativeMethods.HTTRANSPARENT;
+                        return;
+                    }
+                }
+            }
+            base.WndProc(ref m);
+        }
+    }
+
     internal sealed class MainForm : Form
     {
         private const int HotkeyId = 0xB101;
-        private const int ResizeBorder = 6;
+        private const int ResizeEdge = 8;
+        private const int ResizeCorner = 14;
+        private const int ResizeGripZone = 18;
 
         private readonly AppConfig _config;
         private readonly NoteStore _store;
@@ -243,6 +276,7 @@ namespace BlinkNote
             TopMost = _config.TopMost;
             Opacity = _startSilent ? 0.0 : _config.Opacity;
             DoubleBuffered = true;
+            ResizeRedraw = true;
             KeyPreview = true;
             Padding = new Padding(1);
 
@@ -285,11 +319,12 @@ namespace BlinkNote
             _toolTip.InitialDelay = 350;
 
             // Header
-            _headerPanel = new Panel
+            _headerPanel = new ResizePassThroughPanel
             {
                 Dock = DockStyle.Top,
-                Height = 38,
-                Padding = new Padding(8, 5, 6, 5)
+                Height = 42,
+                Padding = new Padding(8, 7, 8, 5),
+                ShouldPassThrough = IsInResizeZone
             };
             _headerPanel.MouseDown += OnHeaderMouseDown;
             _headerPanel.Paint += OnHeaderPaint;
@@ -314,10 +349,11 @@ namespace BlinkNote
             _pinBtn.Click += delegate { ToggleTopMost(); };
             _toolTip.SetToolTip(_pinBtn, "窗口置顶");
 
-            _tabsHost = new Panel
+            _tabsHost = new ResizePassThroughPanel
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(16, 0, 4, 0)
+                Padding = new Padding(16, 0, 4, 0),
+                ShouldPassThrough = IsInResizeZone
             };
             _tabsHost.MouseDown += OnHeaderMouseDown;
             _tabsHost.Resize += delegate
@@ -336,11 +372,12 @@ namespace BlinkNote
             _headerPanel.Controls.Add(_closeBtn);
 
             // Footer
-            _footerPanel = new Panel
+            _footerPanel = new ResizePassThroughPanel
             {
                 Dock = DockStyle.Bottom,
-                Height = 26,
-                Padding = new Padding(14, 0, 12, 0)
+                Height = 30,
+                Padding = new Padding(14, 0, 22, 6),
+                ShouldPassThrough = IsInResizeZone
             };
             _footerPanel.Paint += OnFooterPaint;
 
@@ -349,7 +386,7 @@ namespace BlinkNote
                 Dock = DockStyle.Left,
                 AutoSize = true,
                 TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(10, 5, 0, 0),
+                Padding = new Padding(10, 4, 0, 0),
                 Font = new Font("Microsoft YaHei UI", 8.2f)
             };
 
@@ -358,7 +395,7 @@ namespace BlinkNote
                 Dock = DockStyle.Right,
                 AutoSize = true,
                 TextAlign = ContentAlignment.MiddleRight,
-                Padding = new Padding(0, 5, 0, 0),
+                Padding = new Padding(0, 4, 2, 0),
                 Cursor = Cursors.Hand,
                 Font = new Font("Segoe UI", 8.2f)
             };
@@ -368,11 +405,12 @@ namespace BlinkNote
             _footerPanel.Controls.Add(_statusLabel);
             _footerPanel.Controls.Add(_hotkeyLabel);
 
-            // Editor container
-            _editorContainer = new Panel
+            // Editor container (leaves comfortable outer margins for effortless edge resizing)
+            _editorContainer = new ResizePassThroughPanel
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(16, 12, 8, 8)
+                Padding = new Padding(16, 10, 10, 8),
+                ShouldPassThrough = IsInResizeZone
             };
 
             _editor = new TextBox
@@ -610,23 +648,42 @@ namespace BlinkNote
 
             if (m.Msg == NativeMethods.WM_NCHITTEST)
             {
-                Point pt = PointToClient(new Point(m.LParam.ToInt32()));
-                bool left = pt.X <= ResizeBorder;
-                bool right = pt.X >= ClientSize.Width - ResizeBorder;
-                bool top = pt.Y <= ResizeBorder;
-                bool bottom = pt.Y >= ClientSize.Height - ResizeBorder;
-
-                if (top && left) { m.Result = (IntPtr)NativeMethods.HTTOPLEFT; return; }
-                if (top && right) { m.Result = (IntPtr)NativeMethods.HTTOPRIGHT; return; }
-                if (bottom && left) { m.Result = (IntPtr)NativeMethods.HTBOTTOMLEFT; return; }
-                if (bottom && right) { m.Result = (IntPtr)NativeMethods.HTBOTTOMRIGHT; return; }
-                if (left) { m.Result = (IntPtr)NativeMethods.HTLEFT; return; }
-                if (right) { m.Result = (IntPtr)NativeMethods.HTRIGHT; return; }
-                if (top) { m.Result = (IntPtr)NativeMethods.HTTOP; return; }
-                if (bottom) { m.Result = (IntPtr)NativeMethods.HTBOTTOM; return; }
+                long lp = m.LParam.ToInt64();
+                int sx = (short)(lp & 0xFFFF);
+                int sy = (short)((lp >> 16) & 0xFFFF);
+                Point pt = PointToClient(new Point(sx, sy));
+                int hit = HitTestResize(pt);
+                if (hit != NativeMethods.HTCLIENT)
+                {
+                    m.Result = (IntPtr)hit;
+                    return;
+                }
             }
 
             base.WndProc(ref m);
+        }
+
+        private bool IsInResizeZone(Point formPt)
+        {
+            return HitTestResize(formPt) != NativeMethods.HTCLIENT;
+        }
+
+        private int HitTestResize(Point pt)
+        {
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+
+            if (pt.X >= w - ResizeGripZone && pt.Y >= h - ResizeGripZone) return NativeMethods.HTBOTTOMRIGHT;
+            if (pt.X <= ResizeCorner && pt.Y <= ResizeCorner) return NativeMethods.HTTOPLEFT;
+            if (pt.X >= w - ResizeCorner && pt.Y <= ResizeCorner) return NativeMethods.HTTOPRIGHT;
+            if (pt.X <= ResizeCorner && pt.Y >= h - ResizeCorner) return NativeMethods.HTBOTTOMLEFT;
+
+            if (pt.X <= ResizeEdge) return NativeMethods.HTLEFT;
+            if (pt.X >= w - ResizeEdge) return NativeMethods.HTRIGHT;
+            if (pt.Y <= ResizeEdge) return NativeMethods.HTTOP;
+            if (pt.Y >= h - ResizeEdge) return NativeMethods.HTBOTTOM;
+
+            return NativeMethods.HTCLIENT;
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -664,7 +721,18 @@ namespace BlinkNote
             Color dotColor = _isSaving ? _theme.SavingDot : _theme.SavedDot;
             using (SolidBrush br = new SolidBrush(dotColor))
             {
-                g.FillEllipse(br, 12, (_footerPanel.Height - 6) / 2, 6, 6);
+                g.FillEllipse(br, 12, (_footerPanel.Height - 6) / 2 - 1, 6, 6);
+            }
+
+            // Subtle bottom-right resize grip
+            int rw = _footerPanel.Width;
+            int rh = _footerPanel.Height;
+            using (Pen gripPen = new Pen(Color.FromArgb(145, _theme.TextMuted), 1.3f))
+            {
+                gripPen.StartCap = LineCap.Round;
+                gripPen.EndCap = LineCap.Round;
+                g.DrawLine(gripPen, rw - 5, rh - 9, rw - 9, rh - 5);
+                g.DrawLine(gripPen, rw - 5, rh - 14, rw - 14, rh - 5);
             }
         }
 

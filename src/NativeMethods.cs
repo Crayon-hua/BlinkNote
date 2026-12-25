@@ -10,6 +10,7 @@ namespace BlinkNote
         public const int WM_NCLBUTTONDOWN = 0x00A1;
         public const int WM_SYSCOMMAND = 0x0112;
 
+        public const int HTTRANSPARENT = -1;
         public const int HTCLIENT = 1;
         public const int HTCAPTION = 2;
         public const int HTLEFT = 10;
