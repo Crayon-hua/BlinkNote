@@ -8,7 +8,7 @@
 
 [![Release](https://img.shields.io/github/v/release/Crayon-hua/BlinkNote?style=flat-square&color=4F8CFF)](https://github.com/Crayon-hua/BlinkNote/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](#快速获取)
-[![Size](https://img.shields.io/badge/Single%20EXE-%3C100%20KB-2EA043?style=flat-square)](#快速获取)
+[![Size](https://img.shields.io/badge/Single%20EXE-~100%20KB-2EA043?style=flat-square)](#快速获取)
 [![License](https://img.shields.io/github/license/Crayon-hua/BlinkNote?style=flat-square)](LICENSE)
 
 </div>
@@ -52,8 +52,16 @@ irm https://raw.githubusercontent.com/Crayon-hua/BlinkNote/main/install.ps1 | ie
 * **输入即自动保存，告别保存弹窗**
   * 实时自动保存为本地纯文本（`.txt`），隐藏、退出或关机时均会自动落盘。
   * 首次使用时主动提示文件存放路径，并支持随时一键更改保存目录（自动迁移已有笔记）。
-* **极简多便签页**
+* **极简多便签页与时间线**
   * 支持创建多个临时便签页，双击标签即可重命名，中键或右键可快速清理与删除。
+  * 自动记录每条便签的创建时间与更新时间，悬停标签或查看状态栏即可快速回溯。
+* **快速搜索、一键复制与剪贴板增强**
+  * 内置轻量搜索条，支持 `Ctrl + F` 页内查找与 `Ctrl + Shift + F` 跨全部便签全文检索。
+  * 顶部一键复制图标（`Ctrl + Shift + C`），写完或整理完即可一键拷走全部内容。
+  * 呼出窗口时若检测到剪贴板有新文本，底部轻提示「`+ 贴入剪贴板`」，点击或按 `Ctrl + Shift + V` 一键贴入，不强制覆盖正文。
+* **轻量待办清单与链接直达**
+  * `Ctrl + L` 一键插入或切换待办勾选（`☐` / `☑`，同时兼容 Markdown `- [ ]` / `- [x]`），回车自动续写待办行。
+  * 正文中的 `http://` / `https://` 链接支持按住 `Ctrl + 点击` 直接在浏览器打开。
 * **自动检查与一键更新**
   * 内置版本更新检测，发现新版本时在窗口左下角温和提示，支持一键下载更新并无缝重启；也可随时在菜单中手动点击「检查更新」。
 * **绿色安全一键卸载**
@@ -70,7 +78,13 @@ irm https://raw.githubusercontent.com/Crayon-hua/BlinkNote/main/install.ps1 | ie
 | 快捷键 | 功能说明 |
 | --- | --- |
 | `Alt + Q` | 全局呼出 / 隐藏窗口（可自定义） |
-| `Esc` | 立即隐藏回系统托盘 |
+| `Esc` | 关闭搜索条（若已打开）或立即隐藏回系统托盘 |
+| `Ctrl + F` | 当前便签页内查找 |
+| `Ctrl + Shift + F` | 跨全部便签全文搜索 |
+| `Ctrl + Shift + C` | 一键复制当前便签全部内容 |
+| `Ctrl + Shift + V` | 一键贴入剪贴板文本 |
+| `Ctrl + L` | 插入 / 切换待办勾选（`☐` / `☑`） |
+| `Ctrl + 点击链接` | 在默认浏览器中直接打开正文 URL |
 | `Ctrl + T` | 新建便签页 |
 | `Ctrl + W` | 删除当前便签页 |
 | `Ctrl + Tab` / `Ctrl + Shift + Tab` | 切换上一个 / 下一个便签页 |

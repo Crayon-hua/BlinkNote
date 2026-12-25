@@ -115,6 +115,7 @@ $sources = @(
     (Join-Path $root 'src\NativeMethods.cs'),
     (Join-Path $root 'src\AppConfig.cs'),
     (Join-Path $root 'src\NoteStore.cs'),
+    (Join-Path $root 'src\EditorHelpers.cs'),
     (Join-Path $root 'src\Theme.cs'),
     (Join-Path $root 'src\UpdateChecker.cs'),
     (Join-Path $root 'src\Uninstaller.cs'),

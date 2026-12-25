@@ -12,6 +12,8 @@ namespace BlinkNote
     internal enum HeaderIconKind
     {
         Plus,
+        Copy,
+        Search,
         Pin,
         Theme,
         Menu,
@@ -87,6 +89,17 @@ namespace BlinkNote
                     case HeaderIconKind.Plus:
                         g.DrawLine(pen, cx - 4.5f, cy, cx + 4.5f, cy);
                         g.DrawLine(pen, cx, cy - 4.5f, cx, cy + 4.5f);
+                        break;
+
+                    case HeaderIconKind.Copy:
+                        g.DrawRectangle(pen, cx - 4.8f, cy - 2.6f, 6.8f, 8.2f);
+                        g.DrawLine(pen, cx - 2.2f, cy - 5.2f, cx + 4.6f, cy - 5.2f);
+                        g.DrawLine(pen, cx + 4.6f, cy - 5.2f, cx + 4.6f, cy + 3.0f);
+                        break;
+
+                    case HeaderIconKind.Search:
+                        g.DrawEllipse(pen, cx - 5.0f, cy - 5.0f, 7.6f, 7.6f);
+                        g.DrawLine(pen, cx + 1.4f, cy + 1.4f, cx + 5.2f, cy + 5.2f);
                         break;
 
                     case HeaderIconKind.Close:
@@ -212,13 +225,27 @@ namespace BlinkNote
 
         private Panel _headerPanel;
         private Panel _tabsHost;
+        private Panel _searchBar;
+        private TextBox _searchBox;
+        private Label _searchScopeBtn;
+        private Label _searchCountLabel;
+        private Button _searchPrevBtn;
+        private Button _searchNextBtn;
+        private Button _searchCloseBtn;
+        private bool _searchAllNotes;
+        private List<SearchMatch> _searchMatches;
+        private int _searchMatchIndex;
+
         private Panel _editorContainer;
         private TextBox _editor;
         private Panel _footerPanel;
         private Label _statusLabel;
+        private Label _clipboardBadge;
         private Label _updateBadge;
         private Label _hotkeyLabel;
         private HeaderIconButton _addTabBtn;
+        private HeaderIconButton _copyBtn;
+        private HeaderIconButton _searchBtn;
         private HeaderIconButton _pinBtn;
         private HeaderIconButton _themeBtn;
         private HeaderIconButton _menuBtn;
@@ -238,6 +265,10 @@ namespace BlinkNote
         private Timer _saveTimer;
         private Timer _updateTimer;
         private Timer _blurWatchTimer;
+        private Timer _toastTimer;
+        private string _toastMessage;
+        private string _pendingClipboardText;
+        private string _lastHandledClipboardText;
         private int _shownAtTick;
         private readonly uint _currentPid;
         private UpdateInfo _pendingUpdate;
@@ -248,6 +279,8 @@ namespace BlinkNote
             _activateMsg = activateMsg;
             _startSilent = startSilent;
             _currentPid = (uint)Process.GetCurrentProcess().Id;
+            _searchMatches = new List<SearchMatch>();
+            _searchMatchIndex = -1;
             _config = AppConfig.Load();
             _store = new NoteStore(_config.ResolvedNotesDir);
             _store.Load();
@@ -359,6 +392,18 @@ namespace BlinkNote
             _pinBtn.Click += delegate { ToggleTopMost(); };
             _toolTip.SetToolTip(_pinBtn, "窗口置顶");
 
+            _searchBtn = new HeaderIconButton(HeaderIconKind.Search) { Dock = DockStyle.Right };
+            _searchBtn.Click += delegate
+            {
+                if (_searchBar.Visible) CloseSearchBar();
+                else OpenSearchBar(false);
+            };
+            _toolTip.SetToolTip(_searchBtn, "快速搜索 (Ctrl+F / Ctrl+Shift+F)");
+
+            _copyBtn = new HeaderIconButton(HeaderIconKind.Copy) { Dock = DockStyle.Right };
+            _copyBtn.Click += delegate { CopyActiveNoteToClipboard(); };
+            _toolTip.SetToolTip(_copyBtn, "一键复制当前便签 (Ctrl+Shift+C)");
+
             _tabsHost = new ResizePassThroughPanel
             {
                 Dock = DockStyle.Fill,
@@ -376,10 +421,85 @@ namespace BlinkNote
             _toolTip.SetToolTip(_addTabBtn, "新建便签页 (Ctrl+T)");
 
             _headerPanel.Controls.Add(_tabsHost);
+            _headerPanel.Controls.Add(_copyBtn);
+            _headerPanel.Controls.Add(_searchBtn);
             _headerPanel.Controls.Add(_pinBtn);
             _headerPanel.Controls.Add(_themeBtn);
             _headerPanel.Controls.Add(_menuBtn);
             _headerPanel.Controls.Add(_closeBtn);
+
+            // Inline Search Bar (hidden until Ctrl+F / Ctrl+Shift+F)
+            _searchBar = new ResizePassThroughPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 34,
+                Padding = new Padding(12, 5, 10, 5),
+                Visible = false,
+                ShouldPassThrough = IsInResizeZone
+            };
+            _searchBar.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                using (Pen pen = new Pen(_theme.Border, 1f))
+                {
+                    pe.Graphics.DrawLine(pen, 0, _searchBar.Height - 1, _searchBar.Width, _searchBar.Height - 1);
+                }
+            };
+
+            _searchCloseBtn = CreateMiniSearchButton("×", 24);
+            _searchCloseBtn.Click += delegate { CloseSearchBar(); };
+
+            _searchNextBtn = CreateMiniSearchButton("↓", 24);
+            _searchNextBtn.Click += delegate { NavigateSearchMatch(1); };
+            _toolTip.SetToolTip(_searchNextBtn, "下一个 (Enter)");
+
+            _searchPrevBtn = CreateMiniSearchButton("↑", 24);
+            _searchPrevBtn.Click += delegate { NavigateSearchMatch(-1); };
+            _toolTip.SetToolTip(_searchPrevBtn, "上一个 (Shift+Enter)");
+
+            _searchScopeBtn = new Label
+            {
+                Dock = DockStyle.Right,
+                AutoSize = true,
+                Text = "当前页",
+                TextAlign = ContentAlignment.MiddleCenter,
+                Padding = new Padding(6, 3, 6, 3),
+                Cursor = Cursors.Hand,
+                Font = new Font("Microsoft YaHei UI", 8.2f)
+            };
+            _searchScopeBtn.Click += delegate
+            {
+                _searchAllNotes = !_searchAllNotes;
+                UpdateSearchScopeVisual();
+                RefreshSearch(true);
+                _searchBox.Focus();
+            };
+            _toolTip.SetToolTip(_searchScopeBtn, "点击切换「当前页 / 全部便签」搜索");
+
+            _searchCountLabel = new Label
+            {
+                Dock = DockStyle.Right,
+                AutoSize = true,
+                Text = "",
+                TextAlign = ContentAlignment.MiddleRight,
+                Padding = new Padding(4, 4, 6, 0),
+                Font = new Font("Segoe UI", 8.2f)
+            };
+
+            _searchBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Microsoft YaHei UI", 9.0f)
+            };
+            _searchBox.TextChanged += delegate { RefreshSearch(true); };
+            _searchBox.KeyDown += OnSearchBoxKeyDown;
+
+            _searchBar.Controls.Add(_searchBox);
+            _searchBar.Controls.Add(_searchCountLabel);
+            _searchBar.Controls.Add(_searchScopeBtn);
+            _searchBar.Controls.Add(_searchPrevBtn);
+            _searchBar.Controls.Add(_searchNextBtn);
+            _searchBar.Controls.Add(_searchCloseBtn);
 
             // Footer
             _footerPanel = new ResizePassThroughPanel
@@ -399,6 +519,19 @@ namespace BlinkNote
                 Padding = new Padding(10, 4, 0, 0),
                 Font = new Font("Microsoft YaHei UI", 8.2f)
             };
+
+            _clipboardBadge = new Label
+            {
+                Dock = DockStyle.Left,
+                AutoSize = true,
+                Text = "+ 贴入剪贴板",
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(10, 4, 0, 0),
+                Cursor = Cursors.Hand,
+                Visible = false,
+                Font = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Bold)
+            };
+            _clipboardBadge.Click += delegate { PasteClipboardQuick(); };
 
             _updateBadge = new Label
             {
@@ -429,6 +562,7 @@ namespace BlinkNote
             _toolTip.SetToolTip(_hotkeyLabel, "点击修改全局呼出快捷键");
 
             _footerPanel.Controls.Add(_updateBadge);
+            _footerPanel.Controls.Add(_clipboardBadge);
             _footerPanel.Controls.Add(_statusLabel);
             _footerPanel.Controls.Add(_hotkeyLabel);
 
@@ -454,12 +588,32 @@ namespace BlinkNote
             };
             _editor.TextChanged += OnEditorTextChanged;
             _editor.MouseWheel += OnEditorMouseWheel;
+            _editor.MouseMove += OnEditorMouseMove;
+            _editor.MouseUp += OnEditorMouseUp;
+            _editor.KeyUp += OnEditorKeyUp;
 
             _editorContainer.Controls.Add(_editor);
 
             Controls.Add(_editorContainer);
+            Controls.Add(_searchBar);
             Controls.Add(_headerPanel);
             Controls.Add(_footerPanel);
+        }
+
+        private Button CreateMiniSearchButton(string text, int width)
+        {
+            Button btn = new Button
+            {
+                Dock = DockStyle.Right,
+                Text = text,
+                Width = width,
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand,
+                TabStop = false,
+                Font = new Font("Segoe UI", 8.5f)
+            };
+            btn.FlatAppearance.BorderSize = 0;
+            return btn;
         }
 
         private static Font CreateEditorFont(float size)
@@ -477,6 +631,10 @@ namespace BlinkNote
 
             _miShowHide = new ToolStripMenuItem("显示 / 隐藏", null, delegate { ToggleVisibility(); });
             ToolStripMenuItem miNewTab = new ToolStripMenuItem("新建便签页 (Ctrl+T)", null, delegate { ShowAndFocus(); AddNewTab(); });
+            ToolStripMenuItem miCopyAll = new ToolStripMenuItem("一键复制当前便签 (Ctrl+Shift+C)", null, delegate { CopyActiveNoteToClipboard(); });
+            ToolStripMenuItem miPasteClip = new ToolStripMenuItem("贴入剪贴板内容 (Ctrl+Shift+V)", null, delegate { ShowAndFocus(); PasteClipboardQuick(); });
+            ToolStripMenuItem miSearchAll = new ToolStripMenuItem("全局搜索便签 (Ctrl+Shift+F)", null, delegate { ShowAndFocus(); OpenSearchBar(true); });
+            ToolStripMenuItem miToggleTodo = new ToolStripMenuItem("插入 / 切换待办 (Ctrl+L)", null, delegate { ShowAndFocus(); ToggleTodoAtSelection(); });
             ToolStripMenuItem miInsertTime = new ToolStripMenuItem("插入时间戳 (Ctrl+Shift+D)", null, delegate { ShowAndFocus(); InsertTimestamp(); });
 
             _miTopMost = new ToolStripMenuItem("窗口置顶", null, delegate { ToggleTopMost(); });
@@ -521,6 +679,10 @@ namespace BlinkNote
 
             _appMenu.Items.Add(_miShowHide);
             _appMenu.Items.Add(miNewTab);
+            _appMenu.Items.Add(miCopyAll);
+            _appMenu.Items.Add(miPasteClip);
+            _appMenu.Items.Add(miSearchAll);
+            _appMenu.Items.Add(miToggleTodo);
             _appMenu.Items.Add(miInsertTime);
             _appMenu.Items.Add(new ToolStripSeparator());
             _appMenu.Items.Add(_miTopMost);
@@ -582,6 +744,14 @@ namespace BlinkNote
 
             _blurWatchTimer = new Timer { Interval = 150 };
             _blurWatchTimer.Tick += OnBlurWatchTick;
+
+            _toastTimer = new Timer { Interval = 1800 };
+            _toastTimer.Tick += delegate
+            {
+                _toastTimer.Stop();
+                _toastMessage = null;
+                UpdateStatusText();
+            };
         }
 
         private void OnBlurWatchTick(object sender, EventArgs e)
@@ -671,6 +841,7 @@ namespace BlinkNote
             {
                 _shownAtTick = Environment.TickCount;
                 FocusEditorEnd();
+                RefreshClipboardHint();
                 SyncBlurWatchTimer();
                 if (!_config.FirstRunNotified)
                 {
@@ -982,6 +1153,9 @@ namespace BlinkNote
                     }
                 };
                 tab.DoubleClick += delegate { RenameNoteTab(item); };
+                _toolTip.SetToolTip(
+                    tab,
+                    string.Format("{0}\r\n创建：{1:yyyy-MM-dd HH:mm}\r\n更新：{2:yyyy-MM-dd HH:mm}", item.Title, item.CreatedAt, item.UpdatedAt));
 
                 _tabsHost.Controls.Add(tab);
                 x += w + 4;
@@ -1105,10 +1279,61 @@ namespace BlinkNote
         {
             if (keyData == Keys.Escape)
             {
+                if (_searchBar != null && _searchBar.Visible)
+                {
+                    CloseSearchBar();
+                    return true;
+                }
                 HideToTray();
                 return true;
             }
 
+            if (keyData == (Keys.Control | Keys.F))
+            {
+                OpenSearchBar(false);
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.Shift | Keys.F))
+            {
+                OpenSearchBar(true);
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.Shift | Keys.C))
+            {
+                CopyActiveNoteToClipboard();
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.Shift | Keys.V))
+            {
+                PasteClipboardQuick();
+                return true;
+            }
+
+            // Let search box handle its own editing keys (Ctrl+A, Enter, Backspace, etc.)
+            if (_searchBox != null && _searchBox.Focused)
+            {
+                return base.ProcessCmdKey(ref msg, keyData);
+            }
+
+            if (keyData == Keys.Enter && _editor.Focused && _editor.SelectionLength == 0)
+            {
+                string nextText;
+                int nextCaret;
+                if (EditorHelpers.HandleTodoEnter(_editor.Text, _editor.SelectionStart, out nextText, out nextCaret))
+                {
+                    _editor.Text = nextText;
+                    _editor.SelectionStart = nextCaret;
+                    _editor.SelectionLength = 0;
+                    _editor.ScrollToCaret();
+                    return true;
+                }
+            }
+
+            if (keyData == (Keys.Control | Keys.L))
+            {
+                ToggleTodoAtSelection();
+                return true;
+            }
             if (keyData == (Keys.Control | Keys.A))
             {
                 _editor.SelectAll();
@@ -1234,15 +1459,309 @@ namespace BlinkNote
         private void UpdateStatusText()
         {
             if (_statusLabel == null || _editor == null) return;
+            if (!string.IsNullOrEmpty(_toastMessage))
+            {
+                _statusLabel.Text = _toastMessage;
+                return;
+            }
+
             string text = _editor.Text ?? "";
             int chars = text.Replace("\r", "").Replace("\n", "").Length;
             string state = _isSaving ? "保存中..." : "已保存";
-            _statusLabel.Text = string.Format("{0} · {1} 字", state, chars);
+            string timePart = _activeNote != null ? (" · " + EditorHelpers.FormatShortTime(_activeNote.UpdatedAt)) : "";
+            _statusLabel.Text = string.Format("{0} · {1} 字{2}", state, chars, timePart);
             _hotkeyLabel.Text = _config.GetHotkeyDisplayString() + " 呼出";
             if (_toolTip != null && _store != null)
             {
-                _toolTip.SetToolTip(_statusLabel, "笔记保存目录：" + _store.NotesDir);
+                string tip = "笔记保存目录：" + _store.NotesDir;
+                if (_activeNote != null)
+                {
+                    tip = string.Format(
+                        "创建：{0:yyyy-MM-dd HH:mm}\r\n更新：{1:yyyy-MM-dd HH:mm}\r\n目录：{2}",
+                        _activeNote.CreatedAt,
+                        _activeNote.UpdatedAt,
+                        _store.NotesDir);
+                }
+                _toolTip.SetToolTip(_statusLabel, tip);
             }
+        }
+
+        private void ShowToast(string message)
+        {
+            _toastMessage = message;
+            if (_statusLabel != null) _statusLabel.Text = message;
+            if (_toastTimer != null)
+            {
+                _toastTimer.Stop();
+                _toastTimer.Start();
+            }
+        }
+
+        private void CopyActiveNoteToClipboard()
+        {
+            string text = _editor != null ? (_editor.Text ?? "") : "";
+            if (text.Length == 0)
+            {
+                ShowToast("当前便签为空");
+                return;
+            }
+            try
+            {
+                Clipboard.SetText(text);
+                _lastHandledClipboardText = text.Trim();
+                if (_clipboardBadge != null) _clipboardBadge.Visible = false;
+                ShowToast("已复制全部内容");
+            }
+            catch
+            {
+                ShowToast("复制失败，请重试");
+            }
+        }
+
+        private void RefreshClipboardHint()
+        {
+            if (_clipboardBadge == null) return;
+            try
+            {
+                if (!Clipboard.ContainsText())
+                {
+                    _clipboardBadge.Visible = false;
+                    return;
+                }
+                string clip = Clipboard.GetText();
+                string trimmed = (clip ?? "").Trim();
+                string currentTrimmed = (_editor != null ? (_editor.Text ?? "") : "").Trim();
+
+                if (trimmed.Length == 0 || trimmed == _lastHandledClipboardText || trimmed == currentTrimmed)
+                {
+                    _clipboardBadge.Visible = false;
+                    return;
+                }
+
+                _pendingClipboardText = clip;
+                string preview = trimmed.Replace("\r", " ").Replace("\n", " ");
+                if (preview.Length > 60) preview = preview.Substring(0, 60) + "...";
+                _toolTip.SetToolTip(_clipboardBadge, "点击或按 Ctrl+Shift+V 贴入：\r\n" + preview);
+                _clipboardBadge.Visible = true;
+            }
+            catch
+            {
+                _clipboardBadge.Visible = false;
+            }
+        }
+
+        private void PasteClipboardQuick()
+        {
+            string textToPaste = null;
+            try
+            {
+                if (Clipboard.ContainsText())
+                {
+                    textToPaste = Clipboard.GetText();
+                }
+            }
+            catch
+            {
+            }
+            if (string.IsNullOrEmpty(textToPaste))
+            {
+                textToPaste = _pendingClipboardText;
+            }
+            if (string.IsNullOrEmpty(textToPaste))
+            {
+                ShowToast("剪贴板里没有文本");
+                return;
+            }
+
+            string current = _editor.Text ?? "";
+            if (current.Length == 0)
+            {
+                _editor.Text = textToPaste;
+                _editor.SelectionStart = _editor.Text.Length;
+                _editor.SelectionLength = 0;
+            }
+            else if (_editor.SelectionLength > 0 || _editor.SelectionStart < current.Length)
+            {
+                _editor.SelectedText = textToPaste;
+            }
+            else
+            {
+                string sep = current.EndsWith("\n") ? "" : "\r\n";
+                _editor.AppendText(sep + textToPaste);
+            }
+
+            _lastHandledClipboardText = textToPaste.Trim();
+            _pendingClipboardText = null;
+            if (_clipboardBadge != null) _clipboardBadge.Visible = false;
+            _editor.Focus();
+            _editor.ScrollToCaret();
+            ShowToast("已贴入剪贴板");
+        }
+
+        private void ToggleTodoAtSelection()
+        {
+            int newStart;
+            int newLen;
+            string updated = EditorHelpers.ToggleTodoLines(
+                _editor.Text,
+                _editor.SelectionStart,
+                _editor.SelectionLength,
+                out newStart,
+                out newLen);
+            _editor.Text = updated;
+            _editor.SelectionStart = newStart;
+            _editor.SelectionLength = newLen;
+            _editor.Focus();
+            _editor.ScrollToCaret();
+        }
+
+        private void OnEditorMouseMove(object sender, MouseEventArgs e)
+        {
+            if ((ModifierKeys & Keys.Control) != 0)
+            {
+                int idx = _editor.GetCharIndexFromPosition(e.Location);
+                string url = EditorHelpers.ExtractUrlAtIndex(_editor.Text, idx);
+                _editor.Cursor = url != null ? Cursors.Hand : Cursors.IBeam;
+            }
+            else if (_editor.Cursor != Cursors.IBeam)
+            {
+                _editor.Cursor = Cursors.IBeam;
+            }
+        }
+
+        private void OnEditorKeyUp(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.ControlKey && _editor.Cursor != Cursors.IBeam)
+            {
+                _editor.Cursor = Cursors.IBeam;
+            }
+        }
+
+        private void OnEditorMouseUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left && (ModifierKeys & Keys.Control) != 0 && _editor.SelectionLength == 0)
+            {
+                int idx = _editor.GetCharIndexFromPosition(e.Location);
+                string url = EditorHelpers.ExtractUrlAtIndex(_editor.Text, idx);
+                if (!string.IsNullOrEmpty(url))
+                {
+                    try
+                    {
+                        Process.Start(url);
+                        ShowToast("已在浏览器打开链接");
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+        }
+
+        private void OpenSearchBar(bool allNotes)
+        {
+            _searchAllNotes = allNotes;
+            UpdateSearchScopeVisual();
+            _searchBar.Visible = true;
+            _searchBtn.Active = true;
+            _searchBtn.Invalidate();
+
+            string selected = _editor.SelectedText ?? "";
+            if (selected.Length > 0 && selected.Length <= 64 && selected.IndexOf('\n') < 0 && selected.IndexOf('\r') < 0)
+            {
+                _searchBox.Text = selected;
+            }
+
+            _searchBox.Focus();
+            _searchBox.SelectAll();
+            RefreshSearch(true);
+        }
+
+        private void CloseSearchBar()
+        {
+            _searchBar.Visible = false;
+            _searchBtn.Active = false;
+            _searchBtn.Invalidate();
+            _searchMatches.Clear();
+            _searchMatchIndex = -1;
+            _editor.Focus();
+        }
+
+        private void UpdateSearchScopeVisual()
+        {
+            if (_searchScopeBtn == null) return;
+            _searchScopeBtn.Text = _searchAllNotes ? "全部便签" : "当前页";
+            _searchScopeBtn.ForeColor = _searchAllNotes ? _theme.Accent : _theme.TextMuted;
+            _searchScopeBtn.BackColor = _searchAllNotes ? _theme.TabActiveBg : Color.Transparent;
+        }
+
+        private void OnSearchBoxKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                e.Handled = true;
+                NavigateSearchMatch(e.Shift ? -1 : 1);
+            }
+            else if (e.KeyCode == Keys.Escape)
+            {
+                e.SuppressKeyPress = true;
+                e.Handled = true;
+                CloseSearchBar();
+            }
+        }
+
+        private void RefreshSearch(bool jumpToFirst)
+        {
+            string q = _searchBox != null ? (_searchBox.Text ?? "") : "";
+            _searchMatches = EditorHelpers.FindMatches(_store.Notes, _activeNote, q, _searchAllNotes);
+
+            if (q.Length == 0)
+            {
+                _searchMatchIndex = -1;
+                _searchCountLabel.Text = "";
+                return;
+            }
+
+            if (_searchMatches.Count == 0)
+            {
+                _searchMatchIndex = -1;
+                _searchCountLabel.Text = "无匹配";
+                return;
+            }
+
+            if (jumpToFirst || _searchMatchIndex < 0 || _searchMatchIndex >= _searchMatches.Count)
+            {
+                _searchMatchIndex = 0;
+            }
+            ApplySearchMatch(_searchMatchIndex);
+        }
+
+        private void NavigateSearchMatch(int delta)
+        {
+            if (_searchMatches == null || _searchMatches.Count == 0)
+            {
+                RefreshSearch(true);
+                return;
+            }
+            _searchMatchIndex = (_searchMatchIndex + delta + _searchMatches.Count) % _searchMatches.Count;
+            ApplySearchMatch(_searchMatchIndex);
+        }
+
+        private void ApplySearchMatch(int index)
+        {
+            if (index < 0 || index >= _searchMatches.Count) return;
+            SearchMatch m = _searchMatches[index];
+            if (m.Note != _activeNote)
+            {
+                SelectNote(m.Note);
+            }
+            if (m.Start >= 0 && m.Start + m.Length <= _editor.Text.Length)
+            {
+                _editor.SelectionStart = m.Start;
+                _editor.SelectionLength = m.Length;
+                _editor.ScrollToCaret();
+            }
+            _searchCountLabel.Text = string.Format("{0}/{1}", index + 1, _searchMatches.Count);
         }
 
         private void ApplyTheme()
@@ -1252,16 +1771,29 @@ namespace BlinkNote
             BackColor = _theme.WindowBg;
             _headerPanel.BackColor = _theme.HeaderBg;
             _tabsHost.BackColor = _theme.HeaderBg;
+            _searchBar.BackColor = _theme.HeaderBg;
+            _searchBox.BackColor = _theme.TabActiveBg;
+            _searchBox.ForeColor = _theme.TextPrimary;
+            _searchCountLabel.ForeColor = _theme.TextMuted;
+            UpdateSearchScopeVisual();
+            Button[] miniBtns = new Button[] { _searchPrevBtn, _searchNextBtn, _searchCloseBtn };
+            foreach (Button b in miniBtns)
+            {
+                b.BackColor = _theme.HeaderBg;
+                b.ForeColor = _theme.TextMuted;
+                b.FlatAppearance.MouseOverBackColor = _theme.ButtonHoverBg;
+            }
             _footerPanel.BackColor = _theme.FooterBg;
             _editorContainer.BackColor = _theme.EditorBg;
             _editor.BackColor = _theme.EditorBg;
             _editor.ForeColor = _theme.TextPrimary;
 
             _statusLabel.ForeColor = _theme.TextMuted;
+            _clipboardBadge.ForeColor = _theme.Accent;
             _updateBadge.ForeColor = _theme.Accent;
             _hotkeyLabel.ForeColor = _theme.TextMuted;
 
-            HeaderIconButton[] buttons = new HeaderIconButton[] { _addTabBtn, _pinBtn, _themeBtn, _menuBtn, _closeBtn };
+            HeaderIconButton[] buttons = new HeaderIconButton[] { _addTabBtn, _copyBtn, _searchBtn, _pinBtn, _themeBtn, _menuBtn, _closeBtn };
             foreach (HeaderIconButton btn in buttons)
             {
                 btn.Palette = _theme;
@@ -1313,6 +1845,7 @@ namespace BlinkNote
             NativeMethods.ForceForeground(Handle);
             Activate();
             FocusEditorEnd();
+            RefreshClipboardHint();
             SyncBlurWatchTimer();
             MaybeShowFirstRunPrompt();
         }

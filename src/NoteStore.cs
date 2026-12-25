@@ -10,13 +10,17 @@ namespace BlinkNote
         public string Id { get; set; }
         public string Title { get; set; }
         public string Content { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public DateTime UpdatedAt { get; set; }
         public bool Dirty { get; set; }
 
-        public NoteItem(string id, string title, string content)
+        public NoteItem(string id, string title, string content, DateTime createdAt, DateTime updatedAt)
         {
             Id = id;
             Title = title;
             Content = content ?? "";
+            CreatedAt = createdAt;
+            UpdatedAt = updatedAt;
             Dirty = false;
         }
     }
@@ -49,7 +53,7 @@ namespace BlinkNote
                     string target = Path.Combine(newDir, item.Id + ".txt");
                     if (!File.Exists(target))
                     {
-                        try { File.WriteAllText(target, item.Content ?? "", new System.Text.UTF8Encoding(false)); } catch { }
+                        try { File.WriteAllText(target, item.Content ?? "", new UTF8Encoding(false)); } catch { }
                     }
                 }
                 string oldIndex = Path.Combine(oldDir, "_tabs.tsv");
@@ -80,14 +84,30 @@ namespace BlinkNote
                     foreach (string line in lines)
                     {
                         if (string.IsNullOrEmpty(line)) continue;
-                        int tab = line.IndexOf('\t');
-                        string id = tab > 0 ? line.Substring(0, tab).Trim() : line.Trim();
-                        string title = tab > 0 ? line.Substring(tab + 1).Trim() : "便签";
+                        string[] parts = line.Split('\t');
+                        string id = parts[0].Trim();
+                        string title = parts.Length > 1 ? parts[1].Trim() : "便签";
                         if (id.Length == 0 || seen.Contains(id)) continue;
 
                         string filePath = GetNotePath(id);
-                        string content = File.Exists(filePath) ? ReadTextSafe(filePath) : "";
-                        Notes.Add(new NoteItem(id, title.Length > 0 ? title : "便签", content));
+                        bool fileExists = File.Exists(filePath);
+                        string content = fileExists ? ReadTextSafe(filePath) : "";
+
+                        DateTime createdAt = fileExists ? SafeGetCreationTime(filePath) : DateTime.Now;
+                        DateTime updatedAt = fileExists ? SafeGetLastWriteTime(filePath) : createdAt;
+
+                        long cTicks;
+                        long uTicks;
+                        if (parts.Length >= 3 && long.TryParse(parts[2].Trim(), out cTicks) && cTicks > 0)
+                        {
+                            try { createdAt = new DateTime(cTicks, DateTimeKind.Local); } catch { }
+                        }
+                        if (parts.Length >= 4 && long.TryParse(parts[3].Trim(), out uTicks) && uTicks > 0)
+                        {
+                            try { updatedAt = new DateTime(uTicks, DateTimeKind.Local); } catch { }
+                        }
+
+                        Notes.Add(new NoteItem(id, title.Length > 0 ? title : "便签", content, createdAt, updatedAt));
                         seen.Add(id);
                     }
                 }
@@ -105,7 +125,9 @@ namespace BlinkNote
                 {
                     string id = Path.GetFileNameWithoutExtension(file);
                     if (string.IsNullOrEmpty(id) || seen.Contains(id)) continue;
-                    Notes.Add(new NoteItem(id, id, ReadTextSafe(file)));
+                    DateTime c = SafeGetCreationTime(file);
+                    DateTime u = SafeGetLastWriteTime(file);
+                    Notes.Add(new NoteItem(id, id, ReadTextSafe(file), c, u));
                     seen.Add(id);
                 }
             }
@@ -123,9 +145,10 @@ namespace BlinkNote
 
         public NoteItem CreateNote(string title)
         {
-            string id = DateTime.Now.ToString("yyyyMMdd_HHmmss_") + Guid.NewGuid().ToString("N").Substring(0, 4);
+            DateTime now = DateTime.Now;
+            string id = now.ToString("yyyyMMdd_HHmmss_") + Guid.NewGuid().ToString("N").Substring(0, 4);
             string finalTitle = string.IsNullOrWhiteSpace(title) ? ("便签 " + (Notes.Count + 1)) : title.Trim();
-            NoteItem item = new NoteItem(id, finalTitle, "");
+            NoteItem item = new NoteItem(id, finalTitle, "", now, now);
             Notes.Add(item);
             SaveNote(item);
             SaveIndex();
@@ -138,6 +161,7 @@ namespace BlinkNote
             string cleaned = (newTitle ?? "").Replace("\t", " ").Replace("\r", "").Replace("\n", "").Trim();
             if (cleaned.Length == 0) return;
             item.Title = cleaned;
+            item.UpdatedAt = DateTime.Now;
             SaveIndex();
         }
 
@@ -181,6 +205,10 @@ namespace BlinkNote
                 {
                     File.Move(tmpPath, path);
                 }
+                if (item.Dirty)
+                {
+                    item.UpdatedAt = DateTime.Now;
+                }
                 item.Dirty = false;
             }
             catch
@@ -188,6 +216,10 @@ namespace BlinkNote
                 try
                 {
                     File.WriteAllText(GetNotePath(item.Id), item.Content ?? "", new UTF8Encoding(false));
+                    if (item.Dirty)
+                    {
+                        item.UpdatedAt = DateTime.Now;
+                    }
                     item.Dirty = false;
                 }
                 catch
@@ -223,7 +255,11 @@ namespace BlinkNote
                 {
                     sb.Append(item.Id);
                     sb.Append('\t');
-                    sb.AppendLine(item.Title);
+                    sb.Append(item.Title);
+                    sb.Append('\t');
+                    sb.Append(item.CreatedAt.Ticks);
+                    sb.Append('\t');
+                    sb.AppendLine(item.UpdatedAt.Ticks.ToString());
                 }
                 File.WriteAllText(_indexPath, sb.ToString(), new UTF8Encoding(false));
             }
@@ -247,6 +283,16 @@ namespace BlinkNote
             {
                 return "";
             }
+        }
+
+        private static DateTime SafeGetCreationTime(string path)
+        {
+            try { return File.GetCreationTime(path); } catch { return DateTime.Now; }
+        }
+
+        private static DateTime SafeGetLastWriteTime(string path)
+        {
+            try { return File.GetLastWriteTime(path); } catch { return DateTime.Now; }
         }
     }
 }
