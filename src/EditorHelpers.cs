@@ -206,7 +206,10 @@ namespace BlinkNote
 
             foreach (NoteItem note in targets)
             {
-                string content = note.Content ?? "";
+                // Replace inline image tags with single placeholder space so indices match NoteRichEditor.Text
+                string content = InlineImageHelper.InlineImageTagRegex.Replace(
+                    (note.Content ?? "").Replace("\r\n", "\n"),
+                    " ");
                 int idx = 0;
                 while (idx <= content.Length - query.Length)
                 {
