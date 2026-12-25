@@ -202,6 +202,133 @@ namespace BlinkNote
         }
     }
 
+    internal sealed class ImageThumbCard : Control
+    {
+        public string FileName { get; private set; }
+        public string FullPath { get; private set; }
+        public ThemePalette Palette { get; set; }
+        public event Action<ImageThumbCard> OpenRequested;
+        public event Action<ImageThumbCard> DeleteRequested;
+
+        private Bitmap _thumb;
+        private bool _hovered;
+        private bool _closeHovered;
+
+        public ImageThumbCard(string fileName, string fullPath, ThemePalette palette)
+        {
+            FileName = fileName;
+            FullPath = fullPath;
+            Palette = palette;
+            Size = new Size(72, 54);
+            Margin = new Padding(0, 0, 8, 0);
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+
+            try
+            {
+                _thumb = NoteStore.CreateThumbnailNoLock(fullPath, 70, 52);
+            }
+            catch
+            {
+            }
+        }
+
+        private Rectangle CloseBadgeRect
+        {
+            get { return new Rectangle(Width - 18, 2, 16, 16); }
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            _hovered = true;
+            Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _hovered = false;
+            _closeHovered = false;
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            bool ch = CloseBadgeRect.Contains(e.Location);
+            if (ch != _closeHovered)
+            {
+                _closeHovered = ch;
+                Invalidate();
+            }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                if (_hovered && CloseBadgeRect.Contains(e.Location))
+                {
+                    if (DeleteRequested != null) DeleteRequested(this);
+                }
+                else
+                {
+                    if (OpenRequested != null) OpenRequested(this);
+                }
+            }
+            base.OnMouseClick(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            ThemePalette p = Palette ?? ThemePalette.Dark;
+
+            g.Clear(p.TabActiveBg);
+            if (_thumb != null)
+            {
+                g.DrawImage(_thumb, 1, 1, Width - 2, Height - 2);
+            }
+
+            Color borderCol = _hovered ? p.Accent : p.Border;
+            using (Pen pen = new Pen(borderCol, _hovered ? 1.6f : 1f))
+            {
+                g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            }
+
+            if (_hovered)
+            {
+                Rectangle cb = CloseBadgeRect;
+                Color bg = _closeHovered ? Color.FromArgb(230, 212, 66, 66) : Color.FromArgb(185, 24, 26, 30);
+                using (SolidBrush br = new SolidBrush(bg))
+                {
+                    g.FillEllipse(br, cb);
+                }
+                using (Pen xp = new Pen(Color.White, 1.4f))
+                {
+                    xp.StartCap = LineCap.Round;
+                    xp.EndCap = LineCap.Round;
+                    float cx = cb.X + cb.Width / 2f;
+                    float cy = cb.Y + cb.Height / 2f;
+                    g.DrawLine(xp, cx - 3f, cy - 3f, cx + 3f, cy + 3f);
+                    g.DrawLine(xp, cx + 3f, cy - 3f, cx - 3f, cy + 3f);
+                }
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _thumb != null)
+            {
+                _thumb.Dispose();
+                _thumb = null;
+            }
+            base.Dispose(disposing);
+        }
+    }
+
     internal sealed class MainForm : Form
     {
         private const int HotkeyId = 0xB101;
@@ -238,6 +365,8 @@ namespace BlinkNote
 
         private Panel _editorContainer;
         private TextBox _editor;
+        private Panel _imageStripHost;
+        private FlowLayoutPanel _imageStrip;
         private Panel _footerPanel;
         private Label _statusLabel;
         private Label _clipboardBadge;
@@ -269,6 +398,7 @@ namespace BlinkNote
         private string _toastMessage;
         private string _pendingClipboardText;
         private string _lastHandledClipboardText;
+        private uint _lastHandledClipboardSeq;
         private int _shownAtTick;
         private readonly uint _currentPid;
         private UpdateInfo _pendingUpdate;
@@ -321,7 +451,10 @@ namespace BlinkNote
             DoubleBuffered = true;
             ResizeRedraw = true;
             KeyPreview = true;
+            AllowDrop = true;
             Padding = new Padding(1);
+            DragEnter += OnFilesDragEnter;
+            DragDrop += OnFilesDragDrop;
 
             RestoreOrCenterBounds();
         }
@@ -571,8 +704,11 @@ namespace BlinkNote
             {
                 Dock = DockStyle.Fill,
                 Padding = new Padding(16, 10, 10, 8),
+                AllowDrop = true,
                 ShouldPassThrough = IsInResizeZone
             };
+            _editorContainer.DragEnter += OnFilesDragEnter;
+            _editorContainer.DragDrop += OnFilesDragDrop;
 
             _editor = new TextBox
             {
@@ -583,6 +719,7 @@ namespace BlinkNote
                 AcceptsTab = true,
                 AcceptsReturn = true,
                 HideSelection = false,
+                AllowDrop = true,
                 ScrollBars = ScrollBars.Vertical,
                 Font = CreateEditorFont(_config.FontSize)
             };
@@ -591,12 +728,49 @@ namespace BlinkNote
             _editor.MouseMove += OnEditorMouseMove;
             _editor.MouseUp += OnEditorMouseUp;
             _editor.KeyUp += OnEditorKeyUp;
+            _editor.DragEnter += OnFilesDragEnter;
+            _editor.DragDrop += OnFilesDragDrop;
 
             _editorContainer.Controls.Add(_editor);
+
+            // On-demand image attachment strip (hidden when note has 0 images)
+            _imageStripHost = new ResizePassThroughPanel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 70,
+                Padding = new Padding(14, 8, 12, 6),
+                Visible = false,
+                AllowDrop = true,
+                ShouldPassThrough = IsInResizeZone
+            };
+            _imageStripHost.DragEnter += OnFilesDragEnter;
+            _imageStripHost.DragDrop += OnFilesDragDrop;
+            _imageStripHost.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                using (Pen pen = new Pen(_theme.Border, 1f))
+                {
+                    pe.Graphics.DrawLine(pen, 0, 0, _imageStripHost.Width, 0);
+                }
+            };
+
+            _imageStrip = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                AutoScroll = true,
+                AllowDrop = true,
+                Padding = new Padding(0),
+                Margin = new Padding(0)
+            };
+            _imageStrip.DragEnter += OnFilesDragEnter;
+            _imageStrip.DragDrop += OnFilesDragDrop;
+            _imageStripHost.Controls.Add(_imageStrip);
 
             Controls.Add(_editorContainer);
             Controls.Add(_searchBar);
             Controls.Add(_headerPanel);
+            Controls.Add(_imageStripHost);
             Controls.Add(_footerPanel);
         }
 
@@ -1079,6 +1253,7 @@ namespace BlinkNote
             _suppressTextChanged = false;
 
             RebuildTabs();
+            RebuildImageStrip();
             UpdateStatusText();
             _config.Save();
         }
@@ -1225,15 +1400,18 @@ namespace BlinkNote
                 SaveActiveNoteNow();
             }
 
-            if (!string.IsNullOrWhiteSpace(item.Content))
+            if (!string.IsNullOrWhiteSpace(item.Content) || item.ImageFiles.Count > 0)
             {
                 BeginModal();
                 DialogResult res;
                 try
                 {
+                    string extra = item.ImageFiles.Count > 0
+                        ? string.Format("（含 {0} 张暂存图片）", item.ImageFiles.Count)
+                        : "";
                     res = MessageBox.Show(
                         this,
-                        "便签「" + item.Title + "」里还有内容，确定删除吗？",
+                        "便签「" + item.Title + "」里还有内容" + extra + "，确定删除吗？",
                         "删除便签",
                         MessageBoxButtons.YesNo,
                         MessageBoxIcon.Question);
@@ -1313,6 +1491,14 @@ namespace BlinkNote
             if (_searchBox != null && _searchBox.Focused)
             {
                 return base.ProcessCmdKey(ref msg, keyData);
+            }
+
+            if (keyData == (Keys.Control | Keys.V) && _editor.Focused)
+            {
+                if (TryPasteImageFromClipboard())
+                {
+                    return true;
+                }
             }
 
             if (keyData == Keys.Enter && _editor.Focused && _editor.SelectionLength == 0)
@@ -1468,8 +1654,11 @@ namespace BlinkNote
             string text = _editor.Text ?? "";
             int chars = text.Replace("\r", "").Replace("\n", "").Length;
             string state = _isSaving ? "保存中..." : "已保存";
+            string imgPart = (_activeNote != null && _activeNote.ImageFiles.Count > 0)
+                ? string.Format(" · {0} 图", _activeNote.ImageFiles.Count)
+                : "";
             string timePart = _activeNote != null ? (" · " + EditorHelpers.FormatShortTime(_activeNote.UpdatedAt)) : "";
-            _statusLabel.Text = string.Format("{0} · {1} 字{2}", state, chars, timePart);
+            _statusLabel.Text = string.Format("{0} · {1} 字{2}{3}", state, chars, imgPart, timePart);
             _hotkeyLabel.Text = _config.GetHotkeyDisplayString() + " 呼出";
             if (_toolTip != null && _store != null)
             {
@@ -1523,6 +1712,22 @@ namespace BlinkNote
             if (_clipboardBadge == null) return;
             try
             {
+                uint seq = NativeMethods.GetClipboardSequenceNumber();
+
+                if (Clipboard.ContainsImage())
+                {
+                    if (seq != 0 && seq == _lastHandledClipboardSeq)
+                    {
+                        _clipboardBadge.Visible = false;
+                        return;
+                    }
+                    _pendingClipboardText = null;
+                    _clipboardBadge.Text = "+ 贴入截图";
+                    _toolTip.SetToolTip(_clipboardBadge, "检测到剪贴板中有图片，点击或按 Ctrl+V 直接保存为本地 PNG");
+                    _clipboardBadge.Visible = true;
+                    return;
+                }
+
                 if (!Clipboard.ContainsText())
                 {
                     _clipboardBadge.Visible = false;
@@ -1539,6 +1744,7 @@ namespace BlinkNote
                 }
 
                 _pendingClipboardText = clip;
+                _clipboardBadge.Text = "+ 贴入剪贴板";
                 string preview = trimmed.Replace("\r", " ").Replace("\n", " ");
                 if (preview.Length > 60) preview = preview.Substring(0, 60) + "...";
                 _toolTip.SetToolTip(_clipboardBadge, "点击或按 Ctrl+Shift+V 贴入：\r\n" + preview);
@@ -1552,6 +1758,11 @@ namespace BlinkNote
 
         private void PasteClipboardQuick()
         {
+            if (TryPasteImageFromClipboard())
+            {
+                return;
+            }
+
             string textToPaste = null;
             try
             {
@@ -1569,7 +1780,7 @@ namespace BlinkNote
             }
             if (string.IsNullOrEmpty(textToPaste))
             {
-                ShowToast("剪贴板里没有文本");
+                ShowToast("剪贴板里没有文本或图片");
                 return;
             }
 
@@ -1591,11 +1802,233 @@ namespace BlinkNote
             }
 
             _lastHandledClipboardText = textToPaste.Trim();
+            _lastHandledClipboardSeq = NativeMethods.GetClipboardSequenceNumber();
             _pendingClipboardText = null;
             if (_clipboardBadge != null) _clipboardBadge.Visible = false;
             _editor.Focus();
             _editor.ScrollToCaret();
             ShowToast("已贴入剪贴板");
+        }
+
+        private bool TryPasteImageFromClipboard()
+        {
+            if (_activeNote == null) return false;
+            try
+            {
+                if (Clipboard.ContainsImage())
+                {
+                    using (Image img = Clipboard.GetImage())
+                    {
+                        if (img != null)
+                        {
+                            _store.SaveImageForNote(_activeNote, img);
+                            _lastHandledClipboardSeq = NativeMethods.GetClipboardSequenceNumber();
+                            if (_clipboardBadge != null) _clipboardBadge.Visible = false;
+                            RebuildImageStrip();
+                            UpdateStatusText();
+                            ShowToast("已保存截图");
+                            return true;
+                        }
+                    }
+                }
+                else if (Clipboard.ContainsFileDropList())
+                {
+                    System.Collections.Specialized.StringCollection files = Clipboard.GetFileDropList();
+                    int imported = ImportImageFiles(files);
+                    if (imported > 0)
+                    {
+                        _lastHandledClipboardSeq = NativeMethods.GetClipboardSequenceNumber();
+                        if (_clipboardBadge != null) _clipboardBadge.Visible = false;
+                        ShowToast(string.Format("已保存 {0} 张图片", imported));
+                        return true;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
+        private int ImportImageFiles(System.Collections.IEnumerable paths)
+        {
+            if (_activeNote == null || paths == null) return 0;
+            int count = 0;
+            foreach (object obj in paths)
+            {
+                string path = obj as string;
+                if (NoteStore.IsSupportedImageExtension(path))
+                {
+                    try
+                    {
+                        if (_store.ImportImageFileForNote(_activeNote, path) != null)
+                        {
+                            count++;
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+            if (count > 0)
+            {
+                RebuildImageStrip();
+                UpdateStatusText();
+            }
+            return count;
+        }
+
+        private void OnFilesDragEnter(object sender, DragEventArgs e)
+        {
+            if (e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files != null)
+                {
+                    foreach (string f in files)
+                    {
+                        if (NoteStore.IsSupportedImageExtension(f))
+                        {
+                            e.Effect = DragDropEffects.Copy;
+                            return;
+                        }
+                    }
+                }
+            }
+            e.Effect = DragDropEffects.None;
+        }
+
+        private void OnFilesDragDrop(object sender, DragEventArgs e)
+        {
+            if (e.Data == null || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            int imported = ImportImageFiles(files);
+            if (imported > 0)
+            {
+                ShowToast(string.Format("已拖入保存 {0} 张图片", imported));
+            }
+        }
+
+        private void RebuildImageStrip()
+        {
+            if (_imageStrip == null || _imageStripHost == null) return;
+
+            _imageStrip.SuspendLayout();
+            while (_imageStrip.Controls.Count > 0)
+            {
+                Control c = _imageStrip.Controls[0];
+                _imageStrip.Controls.RemoveAt(0);
+                c.Dispose();
+            }
+
+            if (_activeNote == null || _activeNote.ImageFiles.Count == 0)
+            {
+                _imageStripHost.Visible = false;
+                _imageStrip.ResumeLayout();
+                return;
+            }
+
+            foreach (string fileName in _activeNote.ImageFiles)
+            {
+                string fn = fileName;
+                string fullPath = _store.GetImagePath(fn);
+                if (!File.Exists(fullPath)) continue;
+
+                ImageThumbCard card = new ImageThumbCard(fn, fullPath, _theme);
+                _toolTip.SetToolTip(card, "点击查看大图 · 右键复制/定位/删除");
+                card.OpenRequested += delegate { OpenImagePreview(fn, fullPath); };
+                card.DeleteRequested += delegate { DeleteImageAttachment(fn); };
+                card.MouseUp += delegate(object s, MouseEventArgs me)
+                {
+                    if (me.Button == MouseButtons.Right)
+                    {
+                        ShowImageCardMenu(fn, fullPath, card, me.Location);
+                    }
+                };
+                _imageStrip.Controls.Add(card);
+            }
+
+            _imageStripHost.Visible = _imageStrip.Controls.Count > 0;
+            _imageStrip.ResumeLayout();
+            if (_imageStripHost.Visible && _imageStrip.Controls.Count > 0)
+            {
+                _imageStrip.ScrollControlIntoView(_imageStrip.Controls[_imageStrip.Controls.Count - 1]);
+            }
+        }
+
+        private void ShowImageCardMenu(string fileName, string fullPath, Control anchor, Point loc)
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Items.Add("查看大图", null, delegate { OpenImagePreview(fileName, fullPath); });
+            menu.Items.Add("复制图片到剪贴板", null, delegate { CopyImageFileToClipboard(fullPath); });
+            menu.Items.Add("用系统查看器打开", null, delegate
+            {
+                try { Process.Start(fullPath); } catch { }
+            });
+            menu.Items.Add("打开图片所在位置", null, delegate
+            {
+                try { Process.Start("explorer.exe", "/select,\"" + fullPath + "\""); } catch { }
+            });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("删除此图片", null, delegate { DeleteImageAttachment(fileName); });
+            menu.Show(anchor, loc);
+        }
+
+        private void CopyImageFileToClipboard(string fullPath)
+        {
+            try
+            {
+                using (Image img = NoteStore.LoadImageNoLock(fullPath))
+                {
+                    if (img != null)
+                    {
+                        Clipboard.SetImage(img);
+                        _lastHandledClipboardSeq = NativeMethods.GetClipboardSequenceNumber();
+                        if (_clipboardBadge != null) _clipboardBadge.Visible = false;
+                        ShowToast("已复制图片到剪贴板");
+                    }
+                }
+            }
+            catch
+            {
+                ShowToast("复制图片失败");
+            }
+        }
+
+        private void OpenImagePreview(string fileName, string fullPath)
+        {
+            if (!File.Exists(fullPath)) return;
+            BeginModal();
+            try
+            {
+                using (ImagePreviewDialog dlg = new ImagePreviewDialog(fullPath, _config.DarkMode))
+                {
+                    dlg.ShowDialog(this);
+                    if (dlg.CopiedToClipboard)
+                    {
+                        _lastHandledClipboardSeq = NativeMethods.GetClipboardSequenceNumber();
+                        if (_clipboardBadge != null) _clipboardBadge.Visible = false;
+                    }
+                    if (dlg.DeleteRequested)
+                    {
+                        DeleteImageAttachment(fileName);
+                    }
+                }
+            }
+            finally
+            {
+                EndModal();
+            }
+        }
+
+        private void DeleteImageAttachment(string fileName)
+        {
+            if (_activeNote == null || string.IsNullOrEmpty(fileName)) return;
+            _store.DeleteImageFromNote(_activeNote, fileName);
+            RebuildImageStrip();
+            UpdateStatusText();
+            ShowToast("已删除图片");
         }
 
         private void ToggleTodoAtSelection()
@@ -1787,6 +2220,21 @@ namespace BlinkNote
             _editorContainer.BackColor = _theme.EditorBg;
             _editor.BackColor = _theme.EditorBg;
             _editor.ForeColor = _theme.TextPrimary;
+            _imageStripHost.BackColor = _theme.HeaderBg;
+            _imageStrip.BackColor = _theme.HeaderBg;
+            if (IsHandleCreated)
+            {
+                NativeMethods.ApplyControlTheme(_imageStrip.Handle, _config.DarkMode);
+            }
+            foreach (Control c in _imageStrip.Controls)
+            {
+                ImageThumbCard card = c as ImageThumbCard;
+                if (card != null)
+                {
+                    card.Palette = _theme;
+                    card.Invalidate();
+                }
+            }
 
             _statusLabel.ForeColor = _theme.TextMuted;
             _clipboardBadge.ForeColor = _theme.Accent;

@@ -107,6 +107,9 @@ namespace BlinkNote
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool DestroyIcon(IntPtr hIcon);
 
+        [DllImport("user32.dll")]
+        public static extern uint GetClipboardSequenceNumber();
+
         [DllImport("imm32.dll")]
         public static extern IntPtr ImmAssociateContext(IntPtr hWnd, IntPtr hIMC);
 

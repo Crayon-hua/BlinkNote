@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Text;
 
@@ -12,6 +15,7 @@ namespace BlinkNote
         public string Content { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
+        public List<string> ImageFiles { get; private set; }
         public bool Dirty { get; set; }
 
         public NoteItem(string id, string title, string content, DateTime createdAt, DateTime updatedAt)
@@ -21,6 +25,7 @@ namespace BlinkNote
             Content = content ?? "";
             CreatedAt = createdAt;
             UpdatedAt = updatedAt;
+            ImageFiles = new List<string>();
             Dirty = false;
         }
     }
@@ -31,6 +36,7 @@ namespace BlinkNote
         private string _indexPath;
         public List<NoteItem> Notes { get; private set; }
         public string NotesDir { get { return _notesDir; } }
+        public string ImagesDir { get { return Path.Combine(_notesDir, "images"); } }
 
         public NoteStore(string notesDir)
         {
@@ -48,12 +54,28 @@ namespace BlinkNote
 
             if (copyExisting && !string.Equals(Path.GetFullPath(oldDir), Path.GetFullPath(newDir), StringComparison.OrdinalIgnoreCase))
             {
+                string oldImagesDir = Path.Combine(oldDir, "images");
+                string newImagesDir = Path.Combine(newDir, "images");
+
                 foreach (NoteItem item in Notes)
                 {
                     string target = Path.Combine(newDir, item.Id + ".txt");
                     if (!File.Exists(target))
                     {
                         try { File.WriteAllText(target, item.Content ?? "", new UTF8Encoding(false)); } catch { }
+                    }
+                    if (item.ImageFiles.Count > 0 && Directory.Exists(oldImagesDir))
+                    {
+                        Directory.CreateDirectory(newImagesDir);
+                        foreach (string imgFile in item.ImageFiles)
+                        {
+                            string srcImg = Path.Combine(oldImagesDir, imgFile);
+                            string dstImg = Path.Combine(newImagesDir, imgFile);
+                            if (File.Exists(srcImg) && !File.Exists(dstImg))
+                            {
+                                try { File.Copy(srcImg, dstImg, false); } catch { }
+                            }
+                        }
                     }
                 }
                 string oldIndex = Path.Combine(oldDir, "_tabs.tsv");
@@ -141,6 +163,169 @@ namespace BlinkNote
                 first.Content = "";
                 SaveNote(first);
             }
+
+            LoadImagesForAllNotes();
+        }
+
+        private void LoadImagesForAllNotes()
+        {
+            foreach (NoteItem item in Notes)
+            {
+                item.ImageFiles.Clear();
+            }
+
+            if (!Directory.Exists(ImagesDir)) return;
+
+            try
+            {
+                string[] files = Directory.GetFiles(ImagesDir, "*.png");
+                Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+
+                Dictionary<string, NoteItem> byId = new Dictionary<string, NoteItem>(StringComparer.OrdinalIgnoreCase);
+                foreach (NoteItem item in Notes)
+                {
+                    byId[item.Id] = item;
+                }
+
+                foreach (string fullPath in files)
+                {
+                    string name = Path.GetFileName(fullPath);
+                    if (string.IsNullOrEmpty(name)) continue;
+                    int sep = name.IndexOf("__", StringComparison.Ordinal);
+                    if (sep <= 0) continue;
+                    string noteId = name.Substring(0, sep);
+                    NoteItem owner;
+                    if (byId.TryGetValue(noteId, out owner))
+                    {
+                        owner.ImageFiles.Add(name);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        public string SaveImageForNote(NoteItem item, Image image)
+        {
+            if (item == null || image == null) return null;
+            Directory.CreateDirectory(ImagesDir);
+            string fileName = string.Format(
+                "{0}__{1}_{2}.png",
+                item.Id,
+                DateTime.Now.ToString("yyyyMMdd_HHmmss"),
+                Guid.NewGuid().ToString("N").Substring(0, 4));
+            string fullPath = Path.Combine(ImagesDir, fileName);
+
+            using (Bitmap copy = new Bitmap(image.Width, image.Height, PixelFormat.Format32bppArgb))
+            {
+                using (Graphics g = Graphics.FromImage(copy))
+                {
+                    g.DrawImage(image, 0, 0, image.Width, image.Height);
+                }
+                copy.Save(fullPath, ImageFormat.Png);
+            }
+
+            item.ImageFiles.Add(fileName);
+            item.UpdatedAt = DateTime.Now;
+            SaveIndex();
+            return fileName;
+        }
+
+        public string ImportImageFileForNote(NoteItem item, string sourceFilePath)
+        {
+            if (item == null || string.IsNullOrWhiteSpace(sourceFilePath) || !File.Exists(sourceFilePath)) return null;
+            byte[] bytes = File.ReadAllBytes(sourceFilePath);
+            using (MemoryStream ms = new MemoryStream(bytes))
+            using (Image img = Image.FromStream(ms))
+            {
+                return SaveImageForNote(item, img);
+            }
+        }
+
+        public void DeleteImageFromNote(NoteItem item, string fileName)
+        {
+            if (item == null || string.IsNullOrEmpty(fileName)) return;
+            item.ImageFiles.Remove(fileName);
+            try
+            {
+                string fullPath = GetImagePath(fileName);
+                if (File.Exists(fullPath)) File.Delete(fullPath);
+                TryRemoveEmptyImagesDir();
+            }
+            catch
+            {
+            }
+            item.UpdatedAt = DateTime.Now;
+            SaveIndex();
+        }
+
+        public string GetImagePath(string fileName)
+        {
+            return Path.Combine(ImagesDir, fileName ?? "");
+        }
+
+        public static bool IsSupportedImageExtension(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".gif" || ext == ".tif" || ext == ".tiff";
+        }
+
+        public static Image LoadImageNoLock(string fullPath)
+        {
+            if (string.IsNullOrEmpty(fullPath) || !File.Exists(fullPath)) return null;
+            byte[] bytes = File.ReadAllBytes(fullPath);
+            using (MemoryStream ms = new MemoryStream(bytes))
+            using (Image src = Image.FromStream(ms))
+            {
+                Bitmap clone = new Bitmap(src.Width, src.Height, PixelFormat.Format32bppArgb);
+                using (Graphics g = Graphics.FromImage(clone))
+                {
+                    g.DrawImage(src, 0, 0, src.Width, src.Height);
+                }
+                return clone;
+            }
+        }
+
+        public static Bitmap CreateThumbnailNoLock(string fullPath, int width, int height)
+        {
+            if (string.IsNullOrEmpty(fullPath) || !File.Exists(fullPath)) return null;
+            byte[] bytes = File.ReadAllBytes(fullPath);
+            using (MemoryStream ms = new MemoryStream(bytes))
+            using (Image src = Image.FromStream(ms))
+            {
+                Bitmap thumb = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+                using (Graphics g = Graphics.FromImage(thumb))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.Clear(Color.Transparent);
+
+                    float scale = Math.Max((float)width / src.Width, (float)height / src.Height);
+                    float drawW = src.Width * scale;
+                    float drawH = src.Height * scale;
+                    float dx = (width - drawW) / 2f;
+                    float dy = (height - drawH) / 2f;
+                    g.DrawImage(src, dx, dy, drawW, drawH);
+                }
+                return thumb;
+            }
+        }
+
+        private void TryRemoveEmptyImagesDir()
+        {
+            try
+            {
+                if (Directory.Exists(ImagesDir) && Directory.GetFiles(ImagesDir).Length == 0 && Directory.GetDirectories(ImagesDir).Length == 0)
+                {
+                    Directory.Delete(ImagesDir, false);
+                }
+            }
+            catch
+            {
+            }
         }
 
         public NoteItem CreateNote(string title)
@@ -177,6 +362,20 @@ namespace BlinkNote
             catch
             {
             }
+
+            foreach (string imgFile in item.ImageFiles.ToArray())
+            {
+                try
+                {
+                    string imgPath = GetImagePath(imgFile);
+                    if (File.Exists(imgPath)) File.Delete(imgPath);
+                }
+                catch
+                {
+                }
+            }
+            item.ImageFiles.Clear();
+            TryRemoveEmptyImagesDir();
 
             if (Notes.Count == 0)
             {

@@ -969,7 +969,7 @@ namespace BlinkNote
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
-            bool hasData = summary != null && (summary.NonEmptyNoteCount > 0 || summary.HasUnsavedEdits);
+            bool hasData = summary != null && (summary.NonEmptyNoteCount > 0 || summary.ImageCount > 0 || summary.HasUnsavedEdits);
 
             TableLayoutPanel root = new TableLayoutPanel
             {
@@ -1017,20 +1017,23 @@ namespace BlinkNote
             };
 
             string warnText;
+            string imgPart = (summary != null && summary.ImageCount > 0) ? string.Format(" 和 {0} 张暂存图片", summary.ImageCount) : "";
             if (summary != null && summary.HasUnsavedEdits)
             {
                 warnText = string.Format(
-                    "提醒：你当前有刚编辑尚未保存的笔记（共 {0} 篇含内容便签，约 {1} 字）。\r\n如果还需要这些内容，请先点击下方「打开目录备份」再卸载！\r\n存放路径：{2}",
+                    "提醒：你当前有刚编辑尚未保存的笔记（共 {0} 篇含内容便签、约 {1} 字{2}）。\r\n如果还需要这些内容，请先点击下方「打开目录备份」再卸载！\r\n存放路径：{3}",
                     Math.Max(1, summary.NonEmptyNoteCount),
                     summary.TotalCharCount,
+                    imgPart,
                     summary.NotesDir);
             }
-            else if (summary != null && summary.NonEmptyNoteCount > 0)
+            else if (summary != null && (summary.NonEmptyNoteCount > 0 || summary.ImageCount > 0))
             {
                 warnText = string.Format(
-                    "提醒：检测到你还有 {0} 篇含内容的便签（共 {1} 字）。\r\n彻底卸载会删除这些笔记，建议先备份重要内容。\r\n存放路径：{2}",
+                    "提醒：检测到你还有 {0} 篇含内容的便签（共 {1} 字）{2}。\r\n彻底卸载会删除这些内容，建议先备份重要文件。\r\n存放路径：{3}",
                     summary.NonEmptyNoteCount,
                     summary.TotalCharCount,
+                    imgPart,
                     summary.NotesDir);
             }
             else
@@ -1135,6 +1138,222 @@ namespace BlinkNote
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 MinimumSize = new Size(104, 32),
                 Padding = new Padding(10, 2, 10, 2),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = danger,
+                ForeColor = Color.White,
+                Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderColor = danger;
+            btn.FlatAppearance.BorderSize = 1;
+            return btn;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            NativeMethods.ApplyWin11WindowStyle(Handle, _isDark, _theme.DwmBorderColorRef);
+        }
+    }
+
+    internal sealed class ImagePreviewDialog : Form
+    {
+        public bool DeleteRequested { get; private set; }
+        public bool CopiedToClipboard { get; private set; }
+
+        private readonly string _imagePath;
+        private readonly bool _isDark;
+        private readonly ThemePalette _theme;
+        private Image _loadedImage;
+        private readonly Label _infoLabel;
+
+        public ImagePreviewDialog(string imagePath, bool isDark)
+        {
+            _imagePath = imagePath;
+            _isDark = isDark;
+            _theme = ThemePalette.ForMode(isDark);
+
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Text = "图片预览 · " + Path.GetFileName(imagePath);
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = _theme.WindowBg;
+            ForeColor = _theme.TextPrimary;
+            Font = new Font("Microsoft YaHei UI", 9.2f);
+            KeyPreview = true;
+
+            _loadedImage = NoteStore.LoadImageNoLock(imagePath);
+
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            int maxW = (int)(wa.Width * 0.78);
+            int maxH = (int)(wa.Height * 0.78);
+            int imgW = _loadedImage != null ? _loadedImage.Width : 480;
+            int imgH = _loadedImage != null ? _loadedImage.Height : 320;
+            double scale = Math.Min(1.0, Math.Min((double)(maxW - 40) / Math.Max(1, imgW), (double)(maxH - 96) / Math.Max(1, imgH)));
+            int clientW = Math.Max(480, (int)(imgW * scale) + 32);
+            int clientH = Math.Max(320, (int)(imgH * scale) + 84);
+            ClientSize = new Size(Math.Min(maxW, clientW), Math.Min(maxH, clientH));
+            MinimumSize = new Size(440, 280);
+
+            Panel bottomBar = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 52,
+                Padding = new Padding(14, 10, 14, 10),
+                BackColor = _theme.HeaderBg
+            };
+            bottomBar.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                using (Pen pen = new Pen(_theme.Border, 1f))
+                {
+                    pe.Graphics.DrawLine(pen, 0, 0, bottomBar.Width, 0);
+                }
+            };
+
+            _infoLabel = new Label
+            {
+                Dock = DockStyle.Left,
+                AutoSize = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(0, 6, 0, 0),
+                ForeColor = _theme.TextMuted,
+                Text = _loadedImage != null ? string.Format("{0} × {1} px", _loadedImage.Width, _loadedImage.Height) : "无法加载图片"
+            };
+
+            FlowLayoutPanel actions = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                FlowDirection = FlowDirection.LeftToRight,
+                AutoSize = true,
+                WrapContents = false,
+                Margin = new Padding(0)
+            };
+
+            Button copyBtn = CreateButton("复制图片 (Ctrl+C)", true);
+            copyBtn.Click += delegate { CopyImageNow(); };
+
+            Button openSysBtn = CreateButton("系统查看", false);
+            openSysBtn.Click += delegate
+            {
+                try { Process.Start(_imagePath); } catch { }
+            };
+
+            Button locateBtn = CreateButton("定位文件", false);
+            locateBtn.Click += delegate
+            {
+                try { Process.Start("explorer.exe", "/select,\"" + _imagePath + "\""); } catch { }
+            };
+
+            Button delBtn = CreateDangerButton("删除");
+            delBtn.Click += delegate
+            {
+                DeleteRequested = true;
+                DialogResult = DialogResult.OK;
+                Close();
+            };
+
+            actions.Controls.Add(copyBtn);
+            actions.Controls.Add(openSysBtn);
+            actions.Controls.Add(locateBtn);
+            actions.Controls.Add(delBtn);
+
+            bottomBar.Controls.Add(_infoLabel);
+            bottomBar.Controls.Add(actions);
+
+            PictureBox pic = new PictureBox
+            {
+                Dock = DockStyle.Fill,
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = _theme.WindowBg,
+                Padding = new Padding(12),
+                Image = _loadedImage
+            };
+
+            Controls.Add(pic);
+            Controls.Add(bottomBar);
+
+            Shown += delegate
+            {
+                BringToFront();
+                NativeMethods.ForceForeground(Handle);
+                Activate();
+            };
+        }
+
+        private void CopyImageNow()
+        {
+            if (_loadedImage == null) return;
+            try
+            {
+                Clipboard.SetImage(_loadedImage);
+                CopiedToClipboard = true;
+                _infoLabel.Text = "已复制到剪贴板，可直接 Ctrl+V 粘贴发送";
+                _infoLabel.ForeColor = _theme.Accent;
+            }
+            catch
+            {
+            }
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape)
+            {
+                Close();
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.C))
+            {
+                CopyImageNow();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            base.OnFormClosed(e);
+            if (_loadedImage != null)
+            {
+                _loadedImage.Dispose();
+                _loadedImage = null;
+            }
+        }
+
+        private Button CreateButton(string text, bool primary)
+        {
+            Button btn = new Button
+            {
+                Text = text,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(72, 30),
+                Padding = new Padding(8, 2, 8, 2),
+                Margin = new Padding(6, 0, 0, 0),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = primary ? _theme.Accent : _theme.TabActiveBg,
+                ForeColor = primary ? Color.White : _theme.TextPrimary,
+                Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderColor = primary ? _theme.Accent : _theme.Border;
+            btn.FlatAppearance.BorderSize = 1;
+            return btn;
+        }
+
+        private Button CreateDangerButton(string text)
+        {
+            Color danger = Color.FromArgb(212, 66, 66);
+            Button btn = new Button
+            {
+                Text = text,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(60, 30),
+                Padding = new Padding(8, 2, 8, 2),
+                Margin = new Padding(6, 0, 0, 0),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = danger,
                 ForeColor = Color.White,

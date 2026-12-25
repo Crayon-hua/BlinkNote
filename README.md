@@ -8,7 +8,7 @@
 
 [![Release](https://img.shields.io/github/v/release/Crayon-hua/BlinkNote?style=flat-square&color=4F8CFF)](https://github.com/Crayon-hua/BlinkNote/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](#快速获取)
-[![Size](https://img.shields.io/badge/Single%20EXE-~100%20KB-2EA043?style=flat-square)](#快速获取)
+[![Size](https://img.shields.io/badge/Single%20EXE-~115%20KB-2EA043?style=flat-square)](#快速获取)
 [![License](https://img.shields.io/github/license/Crayon-hua/BlinkNote?style=flat-square)](LICENSE)
 
 </div>
@@ -59,6 +59,9 @@ irm https://raw.githubusercontent.com/Crayon-hua/BlinkNote/main/install.ps1 | ie
   * 内置轻量搜索条，支持 `Ctrl + F` 页内查找与 `Ctrl + Shift + F` 跨全部便签全文检索。
   * 顶部一键复制图标（`Ctrl + Shift + C`），写完或整理完即可一键拷走全部内容。
   * 呼出窗口时若检测到剪贴板有新文本，底部轻提示「`+ 贴入剪贴板`」，点击或按 `Ctrl + Shift + V` 一键贴入，不强制覆盖正文。
+* **轻量图片暂存（随手存截图）**
+  * 截图后按 `Ctrl + V` 或直接拖入图片文件，自动保存为本地标准 `.png`；有图时底部展开紧凑缩略图条，无图时完全隐身不占空间。
+  * 点击缩略图即时大图预览，支持一键复制图片回剪贴板（方便直接发送）、定位文件与删除；删除便签或卸载时自动联动清理。
 * **轻量待办清单与链接直达**
   * `Ctrl + L` 一键插入或切换待办勾选（`☐` / `☑`，同时兼容 Markdown `- [ ]` / `- [x]`），回车自动续写待办行。
   * 正文中的 `http://` / `https://` 链接支持按住 `Ctrl + 点击` 直接在浏览器打开。
@@ -82,7 +85,8 @@ irm https://raw.githubusercontent.com/Crayon-hua/BlinkNote/main/install.ps1 | ie
 | `Ctrl + F` | 当前便签页内查找 |
 | `Ctrl + Shift + F` | 跨全部便签全文搜索 |
 | `Ctrl + Shift + C` | 一键复制当前便签全部内容 |
-| `Ctrl + Shift + V` | 一键贴入剪贴板文本 |
+| `Ctrl + Shift + V` | 一键贴入剪贴板文本或截图 |
+| `Ctrl + V`（剪贴板为图片） | 直接将截图保存为本地 PNG 附件 |
 | `Ctrl + L` | 插入 / 切换待办勾选（`☐` / `☑`） |
 | `Ctrl + 点击链接` | 在默认浏览器中直接打开正文 URL |
 | `Ctrl + T` | 新建便签页 |

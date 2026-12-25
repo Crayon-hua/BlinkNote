@@ -12,13 +12,16 @@ namespace BlinkNote
     {
         public int NonEmptyNoteCount { get; set; }
         public int TotalCharCount { get; set; }
+        public int ImageCount { get; set; }
         public bool HasUnsavedEdits { get; set; }
         public string NotesDir { get; set; }
         public List<string> TrackedNoteFiles { get; private set; }
+        public List<string> TrackedImageFiles { get; private set; }
 
         public UninstallSummary()
         {
             TrackedNoteFiles = new List<string>();
+            TrackedImageFiles = new List<string>();
         }
     }
 
@@ -47,6 +50,11 @@ namespace BlinkNote
                     {
                         summary.TrackedNoteFiles.Add(store.GetNotePath(item.Id));
                     }
+                    foreach (string img in item.ImageFiles)
+                    {
+                        summary.ImageCount++;
+                        summary.TrackedImageFiles.Add(store.GetImagePath(img));
+                    }
                 }
             }
 
@@ -65,6 +73,7 @@ namespace BlinkNote
             string dataDir,
             string notesDir,
             List<string> trackedNoteFiles,
+            List<string> trackedImageFiles,
             bool deleteNotes)
         {
             string exeDir = Path.GetDirectoryName(currentExePath) ?? "";
@@ -118,14 +127,29 @@ namespace BlinkNote
             // Remove config and notes
             if (deleteNotes)
             {
-                if (isCustomNotesDir && trackedNoteFiles != null)
+                if (isCustomNotesDir)
                 {
-                    foreach (string file in trackedNoteFiles)
+                    if (trackedNoteFiles != null)
                     {
-                        if (!string.IsNullOrWhiteSpace(file))
+                        foreach (string file in trackedNoteFiles)
                         {
-                            sb.AppendLine("if exist \"" + file + "\" del /F /Q \"" + file + "\" >nul 2>&1");
+                            if (!string.IsNullOrWhiteSpace(file))
+                            {
+                                sb.AppendLine("if exist \"" + file + "\" del /F /Q \"" + file + "\" >nul 2>&1");
+                            }
                         }
+                    }
+                    if (trackedImageFiles != null)
+                    {
+                        foreach (string imgFile in trackedImageFiles)
+                        {
+                            if (!string.IsNullOrWhiteSpace(imgFile))
+                            {
+                                sb.AppendLine("if exist \"" + imgFile + "\" del /F /Q \"" + imgFile + "\" >nul 2>&1");
+                            }
+                        }
+                        string customImagesDir = Path.Combine(notesDir, "images");
+                        sb.AppendLine("rd \"" + customImagesDir + "\" >nul 2>&1");
                     }
                     string customIndex = Path.Combine(notesDir, "_tabs.tsv");
                     sb.AppendLine("if exist \"" + customIndex + "\" del /F /Q \"" + customIndex + "\" >nul 2>&1");
@@ -159,6 +183,7 @@ namespace BlinkNote
                 AppConfig.DataDir,
                 summary != null ? summary.NotesDir : AppConfig.DefaultNotesDir,
                 summary != null ? summary.TrackedNoteFiles : null,
+                summary != null ? summary.TrackedImageFiles : null,
                 deleteNotes);
 
             string scriptPath = Path.Combine(
