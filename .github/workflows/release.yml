@@ -1,0 +1,119 @@
+name: Build & Release BlinkNote
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.1)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build Windows Single-File EXE & Publish Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine version and tag
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ github.event.inputs.tag }}".Trim()
+          } else {
+            $tag = "${{ github.ref_name }}"
+          }
+          if (-not $tag.StartsWith("v")) {
+            $tag = "v$tag"
+          }
+          $ver = $tag.TrimStart("v")
+          if ($ver -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') {
+            $ver = "1.0.0"
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Tag: $tag | AssemblyVersion: $ver"
+
+      - name: Build BlinkNote.exe
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\build.ps1 -Version "${{ steps.meta.outputs.version }}"
+
+      - name: Package release assets
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item .\BlinkNote.exe dist\BlinkNote.exe
+
+          $stage = "dist\stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item .\BlinkNote.exe "$stage\BlinkNote.exe"
+          Copy-Item .\README.md "$stage\README.md"
+          if (Test-Path .\LICENSE) { Copy-Item .\LICENSE "$stage\LICENSE" }
+
+          $zipName = "BlinkNote-$tag-win.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath "dist\$zipName" -Force
+          Remove-Item -Recurse -Force $stage
+
+          $hashes = @()
+          foreach ($file in @("BlinkNote.exe", $zipName)) {
+            $h = (Get-FileHash -Algorithm SHA256 -Path "dist\$file").Hash.ToLower()
+            $hashes += "$h  $file"
+          }
+          $hashes -join "`n" | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding UTF8
+
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $zipPath = "dist\BlinkNote-$tag-win.zip"
+          $exeSizeKB = [Math]::Round((Get-Item "dist\BlinkNote.exe").Length / 1KB, 1)
+
+          $notes = @"
+          ## 瞬笺 BlinkNote $tag
+
+          极致轻量的 Windows 随手记悬浮便签，纯原生单文件（仅 **${exeSizeKB} KB**），零依赖、不占桌面和任务栏。
+
+          ### 直接下载使用
+          - 推荐直接下载下方 **`BlinkNote.exe`**，双击即可运行（无需安装）
+          - 如需完整说明文件，也可下载 **`BlinkNote-$tag-win.zip`**
+
+          ### 快速上手
+          - **`Alt + Q`**：全局一键呼出 / 隐藏（可在窗口右下角或托盘菜单自由改键）
+          - **`Esc`**：立即隐藏回系统托盘
+          - **自动保存**：输入后自动写入本地纯文本（`%AppData%\BlinkNote\notes\`），永不弹保存框
+          - **常用快捷键**：`Ctrl+T` 新建便签页、`Ctrl+Tab` 切换、`Ctrl+Shift+D` 插入时间戳、`Ctrl+滚轮` 缩放字号
+          "@
+
+          $notesFile = "dist\release-notes.md"
+          $notes | Set-Content -Path $notesFile -Encoding UTF8
+
+          $ErrorActionPreference = 'Continue'
+          & gh release view $tag 2>&1 | Out-Null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = 'Stop'
+
+          if ($releaseExists) {
+            gh release upload $tag "dist\BlinkNote.exe" $zipPath "dist\SHA256SUMS.txt" --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit $tag --title "瞬笺 BlinkNote $tag" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create $tag "dist\BlinkNote.exe" $zipPath "dist\SHA256SUMS.txt" `
+              --title "瞬笺 BlinkNote $tag" `
+              --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

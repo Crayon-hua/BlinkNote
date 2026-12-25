@@ -1,0 +1,1285 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace BlinkNote
+{
+    internal enum HeaderIconKind
+    {
+        Plus,
+        Pin,
+        Theme,
+        Menu,
+        Close
+    }
+
+    internal sealed class HeaderIconButton : Control
+    {
+        public HeaderIconKind IconKind { get; set; }
+        public bool Active { get; set; }
+        public bool IsDarkTheme { get; set; }
+        public ThemePalette Palette { get; set; }
+
+        private bool _hovered;
+
+        public HeaderIconButton(HeaderIconKind kind)
+        {
+            IconKind = kind;
+            Size = new Size(30, 28);
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            _hovered = true;
+            Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _hovered = false;
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            ThemePalette p = Palette ?? ThemePalette.Dark;
+
+            if (_hovered)
+            {
+                Color hoverBg = IconKind == HeaderIconKind.Close
+                    ? Color.FromArgb(200, 215, 68, 68)
+                    : p.ButtonHoverBg;
+                using (GraphicsPath path = CreateRoundedRect(new Rectangle(2, 2, Width - 4, Height - 4), 6))
+                using (SolidBrush br = new SolidBrush(hoverBg))
+                {
+                    g.FillPath(br, path);
+                }
+            }
+
+            Color fg = Active ? p.Accent : p.TextMuted;
+            if (_hovered)
+            {
+                fg = IconKind == HeaderIconKind.Close ? Color.White : (Active ? p.Accent : p.TextPrimary);
+            }
+
+            float cx = Width / 2f;
+            float cy = Height / 2f;
+
+            using (Pen pen = new Pen(fg, 1.5f))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+
+                switch (IconKind)
+                {
+                    case HeaderIconKind.Plus:
+                        g.DrawLine(pen, cx - 4.5f, cy, cx + 4.5f, cy);
+                        g.DrawLine(pen, cx, cy - 4.5f, cx, cy + 4.5f);
+                        break;
+
+                    case HeaderIconKind.Close:
+                        g.DrawLine(pen, cx - 4f, cy - 4f, cx + 4f, cy + 4f);
+                        g.DrawLine(pen, cx + 4f, cy - 4f, cx - 4f, cy + 4f);
+                        break;
+
+                    case HeaderIconKind.Menu:
+                        using (SolidBrush br = new SolidBrush(fg))
+                        {
+                            g.FillEllipse(br, cx - 5.5f, cy - 1.3f, 2.6f, 2.6f);
+                            g.FillEllipse(br, cx - 1.3f, cy - 1.3f, 2.6f, 2.6f);
+                            g.FillEllipse(br, cx + 2.9f, cy - 1.3f, 2.6f, 2.6f);
+                        }
+                        break;
+
+                    case HeaderIconKind.Pin:
+                        if (Active)
+                        {
+                            using (SolidBrush br = new SolidBrush(fg))
+                            {
+                                g.FillEllipse(br, cx - 3.5f, cy - 4.5f, 7f, 7f);
+                            }
+                            g.DrawLine(pen, cx, cy + 2.5f, cx, cy + 5.8f);
+                        }
+                        else
+                        {
+                            g.DrawEllipse(pen, cx - 3.2f, cy - 4.5f, 6.4f, 6.4f);
+                            g.DrawLine(pen, cx, cy + 2.2f, cx, cy + 5.6f);
+                        }
+                        break;
+
+                    case HeaderIconKind.Theme:
+                        if (IsDarkTheme)
+                        {
+                            // Sun icon (click to switch to light)
+                            g.DrawEllipse(pen, cx - 2.6f, cy - 2.6f, 5.2f, 5.2f);
+                            for (int i = 0; i < 8; i++)
+                            {
+                                double ang = i * Math.PI / 4.0;
+                                float x1 = cx + (float)Math.Cos(ang) * 4.4f;
+                                float y1 = cy + (float)Math.Sin(ang) * 4.4f;
+                                float x2 = cx + (float)Math.Cos(ang) * 6.0f;
+                                float y2 = cy + (float)Math.Sin(ang) * 6.0f;
+                                g.DrawLine(pen, x1, y1, x2, y2);
+                            }
+                        }
+                        else
+                        {
+                            // Moon icon (click to switch to dark)
+                            g.DrawArc(pen, cx - 4.5f, cy - 4.5f, 9f, 9f, 40f, 260f);
+                            g.DrawArc(pen, cx - 1.2f, cy - 4.2f, 7.2f, 7.2f, 90f, 165f);
+                        }
+                        break;
+                }
+            }
+        }
+
+        public static GraphicsPath CreateRoundedRect(Rectangle bounds, int radius)
+        {
+            int d = radius * 2;
+            GraphicsPath path = new GraphicsPath();
+            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+    }
+
+    internal sealed class MainForm : Form
+    {
+        private const int HotkeyId = 0xB101;
+        private const int ResizeBorder = 6;
+
+        private readonly AppConfig _config;
+        private readonly NoteStore _store;
+        private readonly uint _activateMsg;
+        private readonly bool _startSilent;
+
+        private ThemePalette _theme;
+        private NoteItem _activeNote;
+        private bool _suppressTextChanged;
+        private bool _allowExit;
+        private bool _hotkeyRegistered;
+        private bool _isSaving;
+        private bool _modalOpen;
+
+        private Panel _headerPanel;
+        private Panel _tabsHost;
+        private Panel _editorContainer;
+        private TextBox _editor;
+        private Panel _footerPanel;
+        private Label _statusLabel;
+        private Label _hotkeyLabel;
+        private HeaderIconButton _addTabBtn;
+        private HeaderIconButton _pinBtn;
+        private HeaderIconButton _themeBtn;
+        private HeaderIconButton _menuBtn;
+        private HeaderIconButton _closeBtn;
+        private ToolTip _toolTip;
+
+        private NotifyIcon _trayIcon;
+        private Icon _generatedIcon;
+        private ContextMenuStrip _appMenu;
+        private ToolStripMenuItem _miTopMost;
+        private ToolStripMenuItem _miAutoHide;
+        private ToolStripMenuItem _miDarkMode;
+        private ToolStripMenuItem _miAutoStart;
+        private ToolStripMenuItem _miShowHide;
+
+        private Timer _saveTimer;
+
+        public MainForm(uint activateMsg, bool startSilent)
+        {
+            _activateMsg = activateMsg;
+            _startSilent = startSilent;
+            _config = AppConfig.Load();
+            _store = new NoteStore();
+            _store.Load();
+            _theme = ThemePalette.ForMode(_config.DarkMode);
+
+            InitFormProperties();
+            InitControls();
+            InitTray();
+            InitTimers();
+
+            SelectInitialNote();
+            ApplyTheme();
+
+            SystemEvents.SessionEnding += OnSessionEnding;
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW;
+                cp.ClassStyle |= NativeMethods.CS_DROPSHADOW;
+                return cp;
+            }
+        }
+
+        private void InitFormProperties()
+        {
+            Text = "瞬笺 BlinkNote";
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            MinimumSize = new Size(320, 220);
+            Size = new Size(_config.WindowWidth, _config.WindowHeight);
+            TopMost = _config.TopMost;
+            Opacity = _startSilent ? 0.0 : _config.Opacity;
+            DoubleBuffered = true;
+            KeyPreview = true;
+            Padding = new Padding(1);
+
+            RestoreOrCenterBounds();
+        }
+
+        private void RestoreOrCenterBounds()
+        {
+            Rectangle target = new Rectangle(_config.WindowX, _config.WindowY, _config.WindowWidth, _config.WindowHeight);
+            bool valid = false;
+            if (_config.WindowX >= -10000 && _config.WindowY >= -10000 && (_config.WindowX != -1 || _config.WindowY != -1))
+            {
+                foreach (Screen scr in Screen.AllScreens)
+                {
+                    Rectangle intersect = Rectangle.Intersect(scr.WorkingArea, target);
+                    if (intersect.Width >= 100 && intersect.Height >= 60)
+                    {
+                        valid = true;
+                        break;
+                    }
+                }
+            }
+
+            if (valid)
+            {
+                Location = new Point(_config.WindowX, _config.WindowY);
+            }
+            else
+            {
+                Rectangle area = Screen.PrimaryScreen.WorkingArea;
+                int x = area.Right - Width - 36;
+                int y = area.Bottom - Height - 36;
+                Location = new Point(Math.Max(area.Left + 20, x), Math.Max(area.Top + 20, y));
+            }
+        }
+
+        private void InitControls()
+        {
+            _toolTip = new ToolTip();
+            _toolTip.InitialDelay = 350;
+
+            // Header
+            _headerPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 38,
+                Padding = new Padding(8, 5, 6, 5)
+            };
+            _headerPanel.MouseDown += OnHeaderMouseDown;
+            _headerPanel.Paint += OnHeaderPaint;
+
+            _closeBtn = new HeaderIconButton(HeaderIconKind.Close) { Dock = DockStyle.Right };
+            _closeBtn.Click += delegate { HideToTray(); };
+            _toolTip.SetToolTip(_closeBtn, "隐藏到托盘 (Esc)");
+
+            _menuBtn = new HeaderIconButton(HeaderIconKind.Menu) { Dock = DockStyle.Right };
+            _menuBtn.Click += delegate
+            {
+                SyncMenuStates();
+                _appMenu.Show(_menuBtn, new Point(0, _menuBtn.Height + 2));
+            };
+            _toolTip.SetToolTip(_menuBtn, "设置与更多");
+
+            _themeBtn = new HeaderIconButton(HeaderIconKind.Theme) { Dock = DockStyle.Right };
+            _themeBtn.Click += delegate { ToggleDarkMode(); };
+            _toolTip.SetToolTip(_themeBtn, "切换深浅主题");
+
+            _pinBtn = new HeaderIconButton(HeaderIconKind.Pin) { Dock = DockStyle.Right, Active = _config.TopMost };
+            _pinBtn.Click += delegate { ToggleTopMost(); };
+            _toolTip.SetToolTip(_pinBtn, "窗口置顶");
+
+            _tabsHost = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(16, 0, 4, 0)
+            };
+            _tabsHost.MouseDown += OnHeaderMouseDown;
+            _tabsHost.Resize += delegate
+            {
+                if (_activeNote != null) RebuildTabs();
+            };
+
+            _addTabBtn = new HeaderIconButton(HeaderIconKind.Plus) { Size = new Size(26, 26) };
+            _addTabBtn.Click += delegate { AddNewTab(); };
+            _toolTip.SetToolTip(_addTabBtn, "新建便签页 (Ctrl+T)");
+
+            _headerPanel.Controls.Add(_tabsHost);
+            _headerPanel.Controls.Add(_pinBtn);
+            _headerPanel.Controls.Add(_themeBtn);
+            _headerPanel.Controls.Add(_menuBtn);
+            _headerPanel.Controls.Add(_closeBtn);
+
+            // Footer
+            _footerPanel = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 26,
+                Padding = new Padding(14, 0, 12, 0)
+            };
+            _footerPanel.Paint += OnFooterPaint;
+
+            _statusLabel = new Label
+            {
+                Dock = DockStyle.Left,
+                AutoSize = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(10, 5, 0, 0),
+                Font = new Font("Microsoft YaHei UI", 8.2f)
+            };
+
+            _hotkeyLabel = new Label
+            {
+                Dock = DockStyle.Right,
+                AutoSize = true,
+                TextAlign = ContentAlignment.MiddleRight,
+                Padding = new Padding(0, 5, 0, 0),
+                Cursor = Cursors.Hand,
+                Font = new Font("Segoe UI", 8.2f)
+            };
+            _hotkeyLabel.Click += delegate { OpenHotkeySettings(); };
+            _toolTip.SetToolTip(_hotkeyLabel, "点击修改全局呼出快捷键");
+
+            _footerPanel.Controls.Add(_statusLabel);
+            _footerPanel.Controls.Add(_hotkeyLabel);
+
+            // Editor container
+            _editorContainer = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(16, 12, 8, 8)
+            };
+
+            _editor = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                BorderStyle = BorderStyle.None,
+                WordWrap = true,
+                AcceptsTab = true,
+                AcceptsReturn = true,
+                HideSelection = false,
+                ScrollBars = ScrollBars.Vertical,
+                Font = CreateEditorFont(_config.FontSize)
+            };
+            _editor.TextChanged += OnEditorTextChanged;
+            _editor.MouseWheel += OnEditorMouseWheel;
+
+            _editorContainer.Controls.Add(_editor);
+
+            Controls.Add(_editorContainer);
+            Controls.Add(_headerPanel);
+            Controls.Add(_footerPanel);
+        }
+
+        private static Font CreateEditorFont(float size)
+        {
+            return new Font("Microsoft YaHei UI", size, FontStyle.Regular);
+        }
+
+        private void InitTray()
+        {
+            _generatedIcon = CreateAppIcon();
+            Icon = _generatedIcon;
+
+            _appMenu = new ContextMenuStrip();
+            _appMenu.ShowImageMargin = true;
+
+            _miShowHide = new ToolStripMenuItem("显示 / 隐藏", null, delegate { ToggleVisibility(); });
+            ToolStripMenuItem miNewTab = new ToolStripMenuItem("新建便签页 (Ctrl+T)", null, delegate { ShowAndFocus(); AddNewTab(); });
+            ToolStripMenuItem miInsertTime = new ToolStripMenuItem("插入时间戳 (Ctrl+Shift+D)", null, delegate { ShowAndFocus(); InsertTimestamp(); });
+
+            _miTopMost = new ToolStripMenuItem("窗口置顶", null, delegate { ToggleTopMost(); });
+            _miAutoHide = new ToolStripMenuItem("点击外部自动隐藏", null, delegate { ToggleAutoHide(); });
+            _miDarkMode = new ToolStripMenuItem("深色主题", null, delegate { ToggleDarkMode(); });
+
+            ToolStripMenuItem miOpacity = new ToolStripMenuItem("窗口透明度");
+            double[] opacities = new double[] { 1.0, 0.95, 0.88, 0.80 };
+            foreach (double op in opacities)
+            {
+                double val = op;
+                ToolStripMenuItem item = new ToolStripMenuItem(string.Format("{0}%", (int)Math.Round(val * 100)), null, delegate
+                {
+                    _config.Opacity = val;
+                    Opacity = val;
+                    _config.Save();
+                });
+                item.Tag = val;
+                miOpacity.DropDownItems.Add(item);
+            }
+            miOpacity.DropDownOpening += delegate
+            {
+                foreach (ToolStripItem sub in miOpacity.DropDownItems)
+                {
+                    ToolStripMenuItem m = sub as ToolStripMenuItem;
+                    if (m != null && m.Tag is double)
+                    {
+                        m.Checked = Math.Abs((double)m.Tag - _config.Opacity) < 0.02;
+                    }
+                }
+            };
+
+            ToolStripMenuItem miHotkey = new ToolStripMenuItem("设置全局快捷键...", null, delegate { OpenHotkeySettings(); });
+            _miAutoStart = new ToolStripMenuItem("开机自动启动", null, delegate { ToggleAutoStart(); });
+
+            ToolStripMenuItem miOpenFolder = new ToolStripMenuItem("打开笔记文件夹", null, delegate { OpenNotesFolder(); });
+            ToolStripMenuItem miExit = new ToolStripMenuItem("退出瞬笺", null, delegate { ExitApplication(); });
+
+            _appMenu.Items.Add(_miShowHide);
+            _appMenu.Items.Add(miNewTab);
+            _appMenu.Items.Add(miInsertTime);
+            _appMenu.Items.Add(new ToolStripSeparator());
+            _appMenu.Items.Add(_miTopMost);
+            _appMenu.Items.Add(_miAutoHide);
+            _appMenu.Items.Add(_miDarkMode);
+            _appMenu.Items.Add(miOpacity);
+            _appMenu.Items.Add(miHotkey);
+            _appMenu.Items.Add(_miAutoStart);
+            _appMenu.Items.Add(new ToolStripSeparator());
+            _appMenu.Items.Add(miOpenFolder);
+            _appMenu.Items.Add(miExit);
+            _appMenu.Opening += delegate { SyncMenuStates(); };
+
+            _trayIcon = new NotifyIcon
+            {
+                Icon = _generatedIcon,
+                Text = "瞬笺 BlinkNote (" + _config.GetHotkeyDisplayString() + ")",
+                Visible = true,
+                ContextMenuStrip = _appMenu
+            };
+            _trayIcon.MouseClick += delegate(object s, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    ToggleVisibility();
+                }
+            };
+        }
+
+        private void InitTimers()
+        {
+            _saveTimer = new Timer { Interval = 320 };
+            _saveTimer.Tick += delegate
+            {
+                _saveTimer.Stop();
+                SaveActiveNoteNow();
+            };
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            NativeMethods.ApplyWin11WindowStyle(Handle, _config.DarkMode, _theme.DwmBorderColorRef);
+            NativeMethods.ApplyControlTheme(_editor.Handle, _config.DarkMode);
+            RegisterGlobalHotkey(false);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (_startSilent)
+            {
+                Hide();
+                Opacity = _config.Opacity;
+            }
+            else
+            {
+                FocusEditorEnd();
+            }
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            SaveActiveNoteNow();
+            if (_config.AutoHideOnBlur && !_modalOpen && Visible && !_appMenu.Visible)
+            {
+                Hide();
+            }
+        }
+
+        protected override void OnResizeEnd(EventArgs e)
+        {
+            base.OnResizeEnd(e);
+            SaveWindowBounds();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!_allowExit && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                HideToTray();
+                return;
+            }
+
+            SaveActiveNoteNow();
+            SaveWindowBounds();
+            UnregisterGlobalHotkey();
+            SystemEvents.SessionEnding -= OnSessionEnding;
+
+            if (_trayIcon != null)
+            {
+                _trayIcon.Visible = false;
+                _trayIcon.Dispose();
+                _trayIcon = null;
+            }
+            if (_generatedIcon != null)
+            {
+                _generatedIcon.Dispose();
+                _generatedIcon = null;
+            }
+            base.OnFormClosing(e);
+        }
+
+        private void OnSessionEnding(object sender, SessionEndingEventArgs e)
+        {
+            SaveActiveNoteNow();
+            SaveWindowBounds();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == NativeMethods.WM_HOTKEY && m.WParam.ToInt32() == HotkeyId)
+            {
+                ToggleVisibility();
+                return;
+            }
+
+            if (_activateMsg != 0 && (uint)m.Msg == _activateMsg)
+            {
+                ShowAndFocus();
+                return;
+            }
+
+            if (m.Msg == NativeMethods.WM_NCHITTEST)
+            {
+                Point pt = PointToClient(new Point(m.LParam.ToInt32()));
+                bool left = pt.X <= ResizeBorder;
+                bool right = pt.X >= ClientSize.Width - ResizeBorder;
+                bool top = pt.Y <= ResizeBorder;
+                bool bottom = pt.Y >= ClientSize.Height - ResizeBorder;
+
+                if (top && left) { m.Result = (IntPtr)NativeMethods.HTTOPLEFT; return; }
+                if (top && right) { m.Result = (IntPtr)NativeMethods.HTTOPRIGHT; return; }
+                if (bottom && left) { m.Result = (IntPtr)NativeMethods.HTBOTTOMLEFT; return; }
+                if (bottom && right) { m.Result = (IntPtr)NativeMethods.HTBOTTOMRIGHT; return; }
+                if (left) { m.Result = (IntPtr)NativeMethods.HTLEFT; return; }
+                if (right) { m.Result = (IntPtr)NativeMethods.HTRIGHT; return; }
+                if (top) { m.Result = (IntPtr)NativeMethods.HTTOP; return; }
+                if (bottom) { m.Result = (IntPtr)NativeMethods.HTBOTTOM; return; }
+            }
+
+            base.WndProc(ref m);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using (Pen pen = new Pen(_theme.Border, 1f))
+            {
+                e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            }
+        }
+
+        private void OnHeaderPaint(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (SolidBrush br = new SolidBrush(_theme.Accent))
+            {
+                g.FillEllipse(br, 10, (_headerPanel.Height - 8) / 2, 8, 8);
+            }
+            using (Pen pen = new Pen(_theme.Border, 1f))
+            {
+                g.DrawLine(pen, 0, _headerPanel.Height - 1, _headerPanel.Width, _headerPanel.Height - 1);
+            }
+        }
+
+        private void OnFooterPaint(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (Pen pen = new Pen(_theme.Border, 1f))
+            {
+                g.DrawLine(pen, 0, 0, _footerPanel.Width, 0);
+            }
+
+            Color dotColor = _isSaving ? _theme.SavingDot : _theme.SavedDot;
+            using (SolidBrush br = new SolidBrush(dotColor))
+            {
+                g.FillEllipse(br, 12, (_footerPanel.Height - 6) / 2, 6, 6);
+            }
+        }
+
+        private void OnHeaderMouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left && e.Clicks == 1)
+            {
+                NativeMethods.ReleaseCapture();
+                NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, (IntPtr)NativeMethods.HTCAPTION, IntPtr.Zero);
+            }
+        }
+
+        private void SelectInitialNote()
+        {
+            NoteItem found = null;
+            if (!string.IsNullOrEmpty(_config.ActiveNoteId))
+            {
+                foreach (NoteItem item in _store.Notes)
+                {
+                    if (item.Id == _config.ActiveNoteId)
+                    {
+                        found = item;
+                        break;
+                    }
+                }
+            }
+            SelectNote(found ?? _store.Notes[0]);
+        }
+
+        private void SelectNote(NoteItem note)
+        {
+            if (note == null) return;
+            SaveActiveNoteNow();
+
+            _activeNote = note;
+            _config.ActiveNoteId = note.Id;
+
+            _suppressTextChanged = true;
+            _editor.Text = note.Content ?? "";
+            _editor.SelectionStart = _editor.Text.Length;
+            _editor.SelectionLength = 0;
+            _suppressTextChanged = false;
+
+            RebuildTabs();
+            UpdateStatusText();
+            _config.Save();
+        }
+
+        private void RebuildTabs()
+        {
+            _tabsHost.SuspendLayout();
+            _tabsHost.Controls.Clear();
+
+            int x = 16;
+            int maxWidth = Math.Max(120, _tabsHost.Width - 36);
+
+            foreach (NoteItem note in _store.Notes)
+            {
+                NoteItem item = note;
+                bool isActive = item == _activeNote;
+
+                Label tab = new Label
+                {
+                    Text = item.Title,
+                    AutoSize = false,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    Font = new Font("Microsoft YaHei UI", 8.8f, isActive ? FontStyle.Bold : FontStyle.Regular),
+                    ForeColor = isActive ? _theme.TextPrimary : _theme.TextMuted,
+                    BackColor = isActive ? _theme.TabActiveBg : Color.Transparent,
+                    Cursor = Cursors.Hand,
+                    Height = 24,
+                    Location = new Point(x, 2)
+                };
+                if (isActive)
+                {
+                    tab.Paint += delegate(object s, PaintEventArgs pe)
+                    {
+                        using (SolidBrush br = new SolidBrush(_theme.Accent))
+                        {
+                            pe.Graphics.FillRectangle(br, 6, tab.Height - 2, tab.Width - 12, 2);
+                        }
+                    };
+                }
+
+                Size measured = TextRenderer.MeasureText(item.Title, tab.Font);
+                int w = Math.Min(110, Math.Max(46, measured.Width + 16));
+                if (x + w > maxWidth && _tabsHost.Controls.Count > 0)
+                {
+                    break;
+                }
+                tab.Width = w;
+                tab.Tag = item;
+
+                tab.MouseEnter += delegate
+                {
+                    if (item != _activeNote) tab.BackColor = _theme.TabHoverBg;
+                };
+                tab.MouseLeave += delegate
+                {
+                    if (item != _activeNote) tab.BackColor = Color.Transparent;
+                };
+                tab.MouseClick += delegate(object s, MouseEventArgs e)
+                {
+                    if (e.Button == MouseButtons.Left)
+                    {
+                        SelectNote(item);
+                        _editor.Focus();
+                    }
+                    else if (e.Button == MouseButtons.Middle)
+                    {
+                        CloseNoteTab(item);
+                    }
+                    else if (e.Button == MouseButtons.Right)
+                    {
+                        ShowTabContextMenu(item, tab, e.Location);
+                    }
+                };
+                tab.DoubleClick += delegate { RenameNoteTab(item); };
+
+                _tabsHost.Controls.Add(tab);
+                x += w + 4;
+            }
+
+            _addTabBtn.Location = new Point(x, 1);
+            _addTabBtn.Palette = _theme;
+            _tabsHost.Controls.Add(_addTabBtn);
+            _tabsHost.ResumeLayout();
+        }
+
+        private void ShowTabContextMenu(NoteItem item, Control anchor, Point loc)
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Items.Add("重命名", null, delegate { RenameNoteTab(item); });
+            menu.Items.Add("清空内容", null, delegate
+            {
+                if (item == _activeNote)
+                {
+                    _editor.Clear();
+                }
+                else
+                {
+                    item.Content = "";
+                    item.Dirty = true;
+                    _store.SaveNote(item);
+                }
+            });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("删除此便签", null, delegate { CloseNoteTab(item); });
+            menu.Show(anchor, loc);
+        }
+
+        private void AddNewTab()
+        {
+            NoteItem created = _store.CreateNote("便签 " + (_store.Notes.Count + 1));
+            SelectNote(created);
+            _editor.Focus();
+        }
+
+        private void RenameNoteTab(NoteItem item)
+        {
+            if (item == null) return;
+            _modalOpen = true;
+            try
+            {
+                using (RenameTabDialog dlg = new RenameTabDialog(item.Title, _config.DarkMode))
+                {
+                    if (dlg.ShowDialog(this) == DialogResult.OK && dlg.NewTitle.Length > 0)
+                    {
+                        _store.RenameNote(item, dlg.NewTitle);
+                        RebuildTabs();
+                    }
+                }
+            }
+            finally
+            {
+                _modalOpen = false;
+                _editor.Focus();
+            }
+        }
+
+        private void CloseNoteTab(NoteItem item)
+        {
+            if (item == null) return;
+            if (item == _activeNote)
+            {
+                SaveActiveNoteNow();
+            }
+
+            if (!string.IsNullOrWhiteSpace(item.Content))
+            {
+                _modalOpen = true;
+                DialogResult res;
+                try
+                {
+                    res = MessageBox.Show(
+                        this,
+                        "便签「" + item.Title + "」里还有内容，确定删除吗？",
+                        "删除便签",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question);
+                }
+                finally
+                {
+                    _modalOpen = false;
+                }
+                if (res != DialogResult.Yes) return;
+            }
+
+            int idx = _store.Notes.IndexOf(item);
+            _store.DeleteNote(item);
+            int nextIdx = Math.Max(0, Math.Min(idx, _store.Notes.Count - 1));
+            _activeNote = null;
+            SelectNote(_store.Notes[nextIdx]);
+            _editor.Focus();
+        }
+
+        private void SwitchTabRelative(int delta)
+        {
+            if (_store.Notes.Count <= 1 || _activeNote == null) return;
+            int idx = _store.Notes.IndexOf(_activeNote);
+            int next = (idx + delta + _store.Notes.Count) % _store.Notes.Count;
+            SelectNote(_store.Notes[next]);
+        }
+
+        private void OnEditorTextChanged(object sender, EventArgs e)
+        {
+            if (_suppressTextChanged || _activeNote == null) return;
+
+            _activeNote.Content = _editor.Text;
+            _activeNote.Dirty = true;
+            _isSaving = true;
+            UpdateStatusText();
+            _footerPanel.Invalidate();
+
+            _saveTimer.Stop();
+            _saveTimer.Start();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape)
+            {
+                HideToTray();
+                return true;
+            }
+
+            if (keyData == (Keys.Control | Keys.A))
+            {
+                _editor.SelectAll();
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.Back))
+            {
+                DeletePreviousWord();
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.S))
+            {
+                SaveActiveNoteNow();
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.T))
+            {
+                AddNewTab();
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.W))
+            {
+                CloseNoteTab(_activeNote);
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.Tab))
+            {
+                SwitchTabRelative(1);
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.Shift | Keys.Tab))
+            {
+                SwitchTabRelative(-1);
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.Shift | Keys.D))
+            {
+                InsertTimestamp();
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.Oemplus) || keyData == (Keys.Control | Keys.Add))
+            {
+                AdjustFontSize(1f);
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.OemMinus) || keyData == (Keys.Control | Keys.Subtract))
+            {
+                AdjustFontSize(-1f);
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.D0) || keyData == (Keys.Control | Keys.NumPad0))
+            {
+                SetFontSize(11.0f);
+                return true;
+            }
+
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private void OnEditorMouseWheel(object sender, MouseEventArgs e)
+        {
+            if ((ModifierKeys & Keys.Control) != 0)
+            {
+                AdjustFontSize(e.Delta > 0 ? 1f : -1f);
+            }
+        }
+
+        private void DeletePreviousWord()
+        {
+            int pos = _editor.SelectionStart;
+            if (_editor.SelectionLength > 0)
+            {
+                _editor.SelectedText = "";
+                return;
+            }
+            if (pos <= 0) return;
+
+            string text = _editor.Text;
+            int i = pos - 1;
+            while (i > 0 && char.IsWhiteSpace(text[i]) && text[i] != '\n') i--;
+            while (i > 0 && !char.IsWhiteSpace(text[i - 1])) i--;
+            _editor.SelectionStart = i;
+            _editor.SelectionLength = pos - i;
+            _editor.SelectedText = "";
+        }
+
+        private void InsertTimestamp()
+        {
+            string stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+            _editor.SelectedText = stamp + " ";
+            _editor.Focus();
+        }
+
+        private void AdjustFontSize(float delta)
+        {
+            SetFontSize(_config.FontSize + delta);
+        }
+
+        private void SetFontSize(float newSize)
+        {
+            float clamped = Math.Max(8.5f, Math.Min(24f, newSize));
+            if (Math.Abs(clamped - _config.FontSize) < 0.05f) return;
+            _config.FontSize = clamped;
+            Font old = _editor.Font;
+            _editor.Font = CreateEditorFont(clamped);
+            old.Dispose();
+            _config.Save();
+        }
+
+        private void SaveActiveNoteNow()
+        {
+            _saveTimer.Stop();
+            if (_activeNote != null && _activeNote.Dirty)
+            {
+                _store.SaveNote(_activeNote);
+            }
+            _store.SaveAllDirty();
+            _isSaving = false;
+            UpdateStatusText();
+            if (_footerPanel != null) _footerPanel.Invalidate();
+        }
+
+        private void UpdateStatusText()
+        {
+            if (_statusLabel == null || _editor == null) return;
+            string text = _editor.Text ?? "";
+            int chars = text.Replace("\r", "").Replace("\n", "").Length;
+            string state = _isSaving ? "保存中..." : "已保存";
+            _statusLabel.Text = string.Format("{0} · {1} 字", state, chars);
+            _hotkeyLabel.Text = _config.GetHotkeyDisplayString() + " 呼出";
+        }
+
+        private void ApplyTheme()
+        {
+            _theme = ThemePalette.ForMode(_config.DarkMode);
+
+            BackColor = _theme.WindowBg;
+            _headerPanel.BackColor = _theme.HeaderBg;
+            _tabsHost.BackColor = _theme.HeaderBg;
+            _footerPanel.BackColor = _theme.FooterBg;
+            _editorContainer.BackColor = _theme.EditorBg;
+            _editor.BackColor = _theme.EditorBg;
+            _editor.ForeColor = _theme.TextPrimary;
+
+            _statusLabel.ForeColor = _theme.TextMuted;
+            _hotkeyLabel.ForeColor = _theme.TextMuted;
+
+            HeaderIconButton[] buttons = new HeaderIconButton[] { _addTabBtn, _pinBtn, _themeBtn, _menuBtn, _closeBtn };
+            foreach (HeaderIconButton btn in buttons)
+            {
+                btn.Palette = _theme;
+                btn.IsDarkTheme = _config.DarkMode;
+                btn.Invalidate();
+            }
+            _pinBtn.Active = _config.TopMost;
+
+            if (IsHandleCreated)
+            {
+                NativeMethods.ApplyWin11WindowStyle(Handle, _config.DarkMode, _theme.DwmBorderColorRef);
+                NativeMethods.ApplyControlTheme(_editor.Handle, _config.DarkMode);
+            }
+
+            RebuildTabs();
+            UpdateStatusText();
+            Invalidate(true);
+        }
+
+        private void ToggleVisibility()
+        {
+            if (Visible && NativeMethods.GetForegroundWindow() == Handle)
+            {
+                HideToTray();
+            }
+            else if (Visible)
+            {
+                ShowAndFocus();
+            }
+            else
+            {
+                ShowAndFocus();
+            }
+        }
+
+        private void ShowAndFocus()
+        {
+            if (!Visible)
+            {
+                Show();
+            }
+            if (WindowState == FormWindowState.Minimized)
+            {
+                WindowState = FormWindowState.Normal;
+            }
+            TopMost = _config.TopMost;
+            BringToFront();
+            NativeMethods.ForceForeground(Handle);
+            Activate();
+            FocusEditorEnd();
+        }
+
+        private void FocusEditorEnd()
+        {
+            _editor.Focus();
+            _editor.SelectionStart = _editor.Text.Length;
+            _editor.SelectionLength = 0;
+        }
+
+        private void HideToTray()
+        {
+            SaveActiveNoteNow();
+            SaveWindowBounds();
+            Hide();
+        }
+
+        private void ToggleTopMost()
+        {
+            _config.TopMost = !_config.TopMost;
+            TopMost = _config.TopMost;
+            _pinBtn.Active = _config.TopMost;
+            _pinBtn.Invalidate();
+            _config.Save();
+        }
+
+        private void ToggleAutoHide()
+        {
+            _config.AutoHideOnBlur = !_config.AutoHideOnBlur;
+            _config.Save();
+        }
+
+        private void ToggleDarkMode()
+        {
+            _config.DarkMode = !_config.DarkMode;
+            _config.Save();
+            ApplyTheme();
+        }
+
+        private void ToggleAutoStart()
+        {
+            bool currentlyEnabled = AppConfig.IsAutoStartEnabled();
+            AppConfig.SetAutoStart(!currentlyEnabled);
+        }
+
+        private void OpenHotkeySettings()
+        {
+            _modalOpen = true;
+            UnregisterGlobalHotkey();
+            try
+            {
+                using (HotkeyDialog dlg = new HotkeyDialog(_config.HotkeyModifiers, _config.HotkeyKey, _config.DarkMode))
+                {
+                    if (dlg.ShowDialog(this) == DialogResult.OK)
+                    {
+                        uint prevMod = _config.HotkeyModifiers;
+                        uint prevKey = _config.HotkeyKey;
+                        _config.HotkeyModifiers = dlg.SelectedModifiers;
+                        _config.HotkeyKey = dlg.SelectedKey;
+
+                        if (RegisterGlobalHotkey(true))
+                        {
+                            _config.Save();
+                            UpdateStatusText();
+                            if (_trayIcon != null)
+                            {
+                                _trayIcon.Text = "瞬笺 BlinkNote (" + _config.GetHotkeyDisplayString() + ")";
+                            }
+                        }
+                        else
+                        {
+                            _config.HotkeyModifiers = prevMod;
+                            _config.HotkeyKey = prevKey;
+                            RegisterGlobalHotkey(false);
+                        }
+                    }
+                    else
+                    {
+                        RegisterGlobalHotkey(false);
+                    }
+                }
+            }
+            finally
+            {
+                _modalOpen = false;
+                if (Visible) _editor.Focus();
+            }
+        }
+
+        private bool RegisterGlobalHotkey(bool showErrorDialog)
+        {
+            UnregisterGlobalHotkey();
+            uint mods = _config.HotkeyModifiers | NativeMethods.MOD_NOREPEAT;
+            _hotkeyRegistered = NativeMethods.RegisterHotKey(Handle, HotkeyId, mods, _config.HotkeyKey);
+
+            if (!_hotkeyRegistered)
+            {
+                string hk = _config.GetHotkeyDisplayString();
+                if (showErrorDialog)
+                {
+                    MessageBox.Show(
+                        this,
+                        "快捷键 " + hk + " 已被其他程序占用，请换一个组合键。",
+                        "快捷键冲突",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+                else if (_trayIcon != null)
+                {
+                    _trayIcon.ShowBalloonTip(3500, "瞬笺 BlinkNote", "快捷键 " + hk + " 被占用，请右键托盘图标修改快捷键。", ToolTipIcon.Warning);
+                }
+            }
+            return _hotkeyRegistered;
+        }
+
+        private void UnregisterGlobalHotkey()
+        {
+            if (_hotkeyRegistered && IsHandleCreated)
+            {
+                NativeMethods.UnregisterHotKey(Handle, HotkeyId);
+                _hotkeyRegistered = false;
+            }
+        }
+
+        private void SyncMenuStates()
+        {
+            _miShowHide.Text = (Visible ? "隐藏瞬笺" : "显示瞬笺") + " (" + _config.GetHotkeyDisplayString() + ")";
+            _miTopMost.Checked = _config.TopMost;
+            _miAutoHide.Checked = _config.AutoHideOnBlur;
+            _miDarkMode.Checked = _config.DarkMode;
+            _miAutoStart.Checked = AppConfig.IsAutoStartEnabled();
+        }
+
+        private void OpenNotesFolder()
+        {
+            try
+            {
+                Directory.CreateDirectory(AppConfig.NotesDir);
+                Process.Start("explorer.exe", AppConfig.NotesDir);
+            }
+            catch
+            {
+            }
+        }
+
+        private void SaveWindowBounds()
+        {
+            if (WindowState != FormWindowState.Normal) return;
+            _config.WindowX = Left;
+            _config.WindowY = Top;
+            _config.WindowWidth = Width;
+            _config.WindowHeight = Height;
+            _config.Save();
+        }
+
+        private void ExitApplication()
+        {
+            _allowExit = true;
+            Close();
+        }
+
+        private static Icon CreateAppIcon()
+        {
+            using (Bitmap bmp = new Bitmap(32, 32))
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+
+                using (GraphicsPath bg = HeaderIconButton.CreateRoundedRect(new Rectangle(2, 2, 28, 28), 7))
+                using (LinearGradientBrush brush = new LinearGradientBrush(
+                    new Rectangle(2, 2, 28, 28),
+                    Color.FromArgb(98, 158, 255),
+                    Color.FromArgb(62, 108, 232),
+                    45f))
+                {
+                    g.FillPath(brush, bg);
+                }
+
+                // Minimalist note lines + spark dot
+                using (Pen pen = new Pen(Color.White, 2.2f))
+                {
+                    pen.StartCap = LineCap.Round;
+                    pen.EndCap = LineCap.Round;
+                    g.DrawLine(pen, 9, 11, 22, 11);
+                    g.DrawLine(pen, 9, 16, 22, 16);
+                    g.DrawLine(pen, 9, 21, 16, 21);
+                }
+                using (SolidBrush dot = new SolidBrush(Color.FromArgb(255, 224, 112)))
+                {
+                    g.FillEllipse(dot, 19.5f, 19.5f, 4.2f, 4.2f);
+                }
+
+                IntPtr hIcon = bmp.GetHicon();
+                try
+                {
+                    return (Icon)Icon.FromHandle(hIcon).Clone();
+                }
+                finally
+                {
+                    NativeMethods.DestroyIcon(hIcon);
+                }
+            }
+        }
+    }
+}

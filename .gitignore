@@ -1,0 +1,15 @@
+# Build outputs
+BlinkNote.exe
+*.exe
+*.pdb
+dist/
+assets/BlinkNote.ico
+src/AssemblyInfo.g.cs
+
+# IDE & OS
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+Desktop.ini
