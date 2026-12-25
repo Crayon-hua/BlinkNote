@@ -205,6 +205,7 @@ namespace BlinkNote
         private NoteItem _activeNote;
         private bool _suppressTextChanged;
         private bool _allowExit;
+        private bool _uninstalling;
         private bool _hotkeyRegistered;
         private bool _isSaving;
         private bool _modalOpen;
@@ -511,6 +512,7 @@ namespace BlinkNote
             ToolStripMenuItem miChangeFolder = new ToolStripMenuItem("更改笔记存放路径...", null, delegate { ChangeNotesFolder(); });
             ToolStripMenuItem miCheckUpdate = new ToolStripMenuItem("检查更新 (" + UpdateChecker.CurrentVersionDisplay + ")", null, delegate { CheckForUpdates(true); });
             _miAutoUpdate = new ToolStripMenuItem("自动检查更新", null, delegate { ToggleAutoUpdate(); });
+            ToolStripMenuItem miUninstall = new ToolStripMenuItem("卸载瞬笺...", null, delegate { PromptAndUninstall(); });
             ToolStripMenuItem miExit = new ToolStripMenuItem("退出瞬笺", null, delegate { ExitApplication(); });
 
             _appMenu.Items.Add(_miShowHide);
@@ -529,6 +531,7 @@ namespace BlinkNote
             _appMenu.Items.Add(miChangeFolder);
             _appMenu.Items.Add(miCheckUpdate);
             _appMenu.Items.Add(new ToolStripSeparator());
+            _appMenu.Items.Add(miUninstall);
             _appMenu.Items.Add(miExit);
             _appMenu.Opening += delegate { SyncMenuStates(); };
 
@@ -650,8 +653,15 @@ namespace BlinkNote
                 return;
             }
 
-            SaveActiveNoteNow();
-            SaveWindowBounds();
+            if (!_uninstalling)
+            {
+                SaveActiveNoteNow();
+                SaveWindowBounds();
+            }
+            else if (_saveTimer != null)
+            {
+                _saveTimer.Stop();
+            }
             UnregisterGlobalHotkey();
             SystemEvents.SessionEnding -= OnSessionEnding;
 
@@ -1540,6 +1550,37 @@ namespace BlinkNote
             _config.WindowWidth = Width;
             _config.WindowHeight = Height;
             _config.Save();
+        }
+
+        private void PromptAndUninstall()
+        {
+            if (!Visible) ShowAndFocus();
+
+            // Check unsaved edits BEFORE flushing, then flush to disk so if the user clicks "打开目录备份" their latest text is right there!
+            UninstallSummary summary = Uninstaller.Analyze(_store);
+            if (summary.HasUnsavedEdits)
+            {
+                SaveActiveNoteNow();
+            }
+
+            _modalOpen = true;
+            try
+            {
+                using (UninstallDialog dlg = new UninstallDialog(summary, _config.DarkMode))
+                {
+                    if (dlg.ShowDialog(this) == DialogResult.OK)
+                    {
+                        _uninstalling = true;
+                        Uninstaller.LaunchSelfUninstall(summary, dlg.DeleteNotes);
+                        ExitApplication();
+                    }
+                }
+            }
+            finally
+            {
+                _modalOpen = false;
+                if (!IsDisposed && !_uninstalling && Visible) _editor.Focus();
+            }
         }
 
         private void ExitApplication()

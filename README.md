@@ -8,7 +8,7 @@
 
 [![Release](https://img.shields.io/github/v/release/Crayon-hua/BlinkNote?style=flat-square&color=4F8CFF)](https://github.com/Crayon-hua/BlinkNote/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](#快速获取)
-[![Size](https://img.shields.io/badge/Single%20EXE-~80%20KB-2EA043?style=flat-square)](#快速获取)
+[![Size](https://img.shields.io/badge/Single%20EXE-%3C100%20KB-2EA043?style=flat-square)](#快速获取)
 [![License](https://img.shields.io/github/license/Crayon-hua/BlinkNote?style=flat-square)](LICENSE)
 
 </div>
@@ -56,6 +56,8 @@ irm https://raw.githubusercontent.com/Crayon-hua/BlinkNote/main/install.ps1 | ie
   * 支持创建多个临时便签页，双击标签即可重命名，中键或右键可快速清理与删除。
 * **自动检查与一键更新**
   * 内置版本更新检测，发现新版本时在窗口左下角温和提示，支持一键下载更新并无缝重启；也可随时在菜单中手动点击「检查更新」。
+* **绿色安全一键卸载**
+  * 菜单内置「卸载瞬笺…」，一键彻底清理程序、自启项、快捷方式与本地数据，不留残留；卸载前若检测到未备份或未保存的笔记内容会主动提醒并支持先打开目录备份。
 * **舒适的原生细节体验**
   * Windows 11 原生圆角外观，支持深色 / 浅色主题一键切换（首次启动自动跟随系统）。
   * 支持窗口置顶、透明度调节、八方向顺滑拖拽缩放、点击外部自动隐藏、开机静默自启。
@@ -74,6 +76,16 @@ irm https://raw.githubusercontent.com/Crayon-hua/BlinkNote/main/install.ps1 | ie
 | `Ctrl + Tab` / `Ctrl + Shift + Tab` | 切换上一个 / 下一个便签页 |
 | `Ctrl + Shift + D` | 在光标处插入当前时间戳 |
 | `Ctrl + 滚轮` 或 `Ctrl + +/-` | 放大 / 缩小编辑器字号（`Ctrl + 0` 复位） |
+
+---
+
+## 卸载
+
+* **应用内一键卸载**：右键托盘图标或点击顶部 `⋯` 菜单 → **「卸载瞬笺…」**，按提示确认即可彻底清理所有文件与设置（有笔记数据时会自动提醒先备份）。
+* **命令行一键卸载**：
+  ```powershell
+  irm https://raw.githubusercontent.com/Crayon-hua/BlinkNote/main/uninstall.ps1 | iex
+  ```
 
 ---
 

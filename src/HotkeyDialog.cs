@@ -930,4 +930,214 @@ namespace BlinkNote
             NativeMethods.ApplyWin11WindowStyle(Handle, _isDark, _theme.DwmBorderColorRef);
         }
     }
+
+    internal sealed class UninstallDialog : Form
+    {
+        public bool DeleteNotes { get { return _chkDeleteNotes.Checked; } }
+
+        private readonly bool _isDark;
+        private readonly ThemePalette _theme;
+        private readonly CheckBox _chkDeleteNotes;
+
+        public UninstallDialog(UninstallSummary summary, bool isDark)
+        {
+            _isDark = isDark;
+            _theme = ThemePalette.ForMode(isDark);
+
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Text = "卸载 瞬笺 BlinkNote";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = _theme.WindowBg;
+            ForeColor = _theme.TextPrimary;
+            Font = new Font("Microsoft YaHei UI", 9.5f);
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+
+            bool hasData = summary != null && (summary.NonEmptyNoteCount > 0 || summary.HasUnsavedEdits);
+
+            TableLayoutPanel root = new TableLayoutPanel
+            {
+                ColumnCount = 1,
+                RowCount = 5,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(20, 18, 20, 18)
+            };
+
+            Label heading = new Label
+            {
+                Text = "确定要彻底卸载 瞬笺 BlinkNote 吗？",
+                AutoSize = true,
+                Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold),
+                ForeColor = _theme.TextPrimary,
+                Margin = new Padding(0, 0, 0, 8)
+            };
+
+            Label scopeLabel = new Label
+            {
+                Text = "卸载后将绿色清理程序文件、开机自启项、开始菜单快捷方式及本地配置，不留系统残留。",
+                AutoSize = true,
+                MaximumSize = new Size(430, 0),
+                ForeColor = _theme.TextMuted,
+                Margin = new Padding(0, 0, 0, 10)
+            };
+
+            // Data warning box if user has notes or unsaved content
+            Panel warnPanel = new Panel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = _theme.TabActiveBg,
+                Padding = new Padding(12, 10, 12, 10),
+                Margin = new Padding(0, 0, 0, 12),
+                Visible = hasData
+            };
+            warnPanel.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                using (Pen pen = new Pen(_theme.SavingDot, 1.2f))
+                {
+                    pe.Graphics.DrawRectangle(pen, 0, 0, warnPanel.Width - 1, warnPanel.Height - 1);
+                }
+            };
+
+            string warnText;
+            if (summary != null && summary.HasUnsavedEdits)
+            {
+                warnText = string.Format(
+                    "提醒：你当前有刚编辑尚未保存的笔记（共 {0} 篇含内容便签，约 {1} 字）。\r\n如果还需要这些内容，请先点击下方「打开目录备份」再卸载！\r\n存放路径：{2}",
+                    Math.Max(1, summary.NonEmptyNoteCount),
+                    summary.TotalCharCount,
+                    summary.NotesDir);
+            }
+            else if (summary != null && summary.NonEmptyNoteCount > 0)
+            {
+                warnText = string.Format(
+                    "提醒：检测到你还有 {0} 篇含内容的便签（共 {1} 字）。\r\n彻底卸载会删除这些笔记，建议先备份重要内容。\r\n存放路径：{2}",
+                    summary.NonEmptyNoteCount,
+                    summary.TotalCharCount,
+                    summary.NotesDir);
+            }
+            else
+            {
+                warnText = "";
+            }
+
+            Label warnLabel = new Label
+            {
+                Text = warnText,
+                AutoSize = true,
+                MaximumSize = new Size(406, 0),
+                ForeColor = _theme.SavingDot,
+                Font = new Font("Microsoft YaHei UI", 8.8f)
+            };
+            warnPanel.Controls.Add(warnLabel);
+
+            _chkDeleteNotes = new CheckBox
+            {
+                Text = "同时删除全部本地笔记文件（彻底清理所有内容）",
+                Checked = true,
+                AutoSize = true,
+                ForeColor = _theme.TextPrimary,
+                Margin = new Padding(0, 0, 0, 16),
+                Cursor = Cursors.Hand
+            };
+
+            TableLayoutPanel btnRow = new TableLayoutPanel
+            {
+                ColumnCount = 4,
+                RowCount = 1,
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                Margin = new Padding(0)
+            };
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            Button backupBtn = CreateButton("打开目录备份", false);
+            backupBtn.Click += delegate
+            {
+                try
+                {
+                    string dir = summary != null ? summary.NotesDir : AppConfig.DefaultNotesDir;
+                    Directory.CreateDirectory(dir);
+                    Process.Start("explorer.exe", dir);
+                }
+                catch
+                {
+                }
+            };
+
+            Button cancelBtn = CreateButton("取消", false);
+            cancelBtn.Margin = new Padding(0, 0, 8, 0);
+            cancelBtn.DialogResult = DialogResult.Cancel;
+
+            Button confirmBtn = CreateDangerButton("确认彻底卸载");
+            confirmBtn.DialogResult = DialogResult.OK;
+
+            btnRow.Controls.Add(backupBtn, 0, 0);
+            btnRow.Controls.Add(cancelBtn, 2, 0);
+            btnRow.Controls.Add(confirmBtn, 3, 0);
+
+            root.Controls.Add(heading, 0, 0);
+            root.Controls.Add(scopeLabel, 0, 1);
+            root.Controls.Add(warnPanel, 0, 2);
+            root.Controls.Add(_chkDeleteNotes, 0, 3);
+            root.Controls.Add(btnRow, 0, 4);
+
+            Controls.Add(root);
+            CancelButton = cancelBtn;
+        }
+
+        private Button CreateButton(string text, bool primary)
+        {
+            Button btn = new Button
+            {
+                Text = text,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(84, 32),
+                Padding = new Padding(10, 2, 10, 2),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = primary ? _theme.Accent : _theme.TabActiveBg,
+                ForeColor = primary ? Color.White : _theme.TextPrimary,
+                Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderColor = primary ? _theme.Accent : _theme.Border;
+            btn.FlatAppearance.BorderSize = 1;
+            return btn;
+        }
+
+        private Button CreateDangerButton(string text)
+        {
+            Color danger = Color.FromArgb(212, 66, 66);
+            Button btn = new Button
+            {
+                Text = text,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(104, 32),
+                Padding = new Padding(10, 2, 10, 2),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = danger,
+                ForeColor = Color.White,
+                Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderColor = danger;
+            btn.FlatAppearance.BorderSize = 1;
+            return btn;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            NativeMethods.ApplyWin11WindowStyle(Handle, _isDark, _theme.DwmBorderColorRef);
+        }
+    }
 }

@@ -117,6 +117,7 @@ $sources = @(
     (Join-Path $root 'src\NoteStore.cs'),
     (Join-Path $root 'src\Theme.cs'),
     (Join-Path $root 'src\UpdateChecker.cs'),
+    (Join-Path $root 'src\Uninstaller.cs'),
     (Join-Path $root 'src\HotkeyDialog.cs'),
     (Join-Path $root 'src\MainForm.cs'),
     (Join-Path $root 'src\Program.cs')
