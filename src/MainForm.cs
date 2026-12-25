@@ -215,6 +215,7 @@ namespace BlinkNote
         private TextBox _editor;
         private Panel _footerPanel;
         private Label _statusLabel;
+        private Label _updateBadge;
         private Label _hotkeyLabel;
         private HeaderIconButton _addTabBtn;
         private HeaderIconButton _pinBtn;
@@ -230,9 +231,13 @@ namespace BlinkNote
         private ToolStripMenuItem _miAutoHide;
         private ToolStripMenuItem _miDarkMode;
         private ToolStripMenuItem _miAutoStart;
+        private ToolStripMenuItem _miAutoUpdate;
         private ToolStripMenuItem _miShowHide;
 
         private Timer _saveTimer;
+        private Timer _updateTimer;
+        private UpdateInfo _pendingUpdate;
+        private bool _checkingUpdate;
 
         public MainForm(uint activateMsg, bool startSilent)
         {
@@ -390,6 +395,22 @@ namespace BlinkNote
                 Font = new Font("Microsoft YaHei UI", 8.2f)
             };
 
+            _updateBadge = new Label
+            {
+                Dock = DockStyle.Left,
+                AutoSize = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(10, 4, 0, 0),
+                Cursor = Cursors.Hand,
+                Visible = false,
+                Font = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Bold)
+            };
+            _updateBadge.Click += delegate
+            {
+                if (_pendingUpdate != null) ShowUpdateDialog(_pendingUpdate);
+            };
+            _toolTip.SetToolTip(_updateBadge, "点击查看并一键更新到最新版本");
+
             _hotkeyLabel = new Label
             {
                 Dock = DockStyle.Right,
@@ -402,6 +423,7 @@ namespace BlinkNote
             _hotkeyLabel.Click += delegate { OpenHotkeySettings(); };
             _toolTip.SetToolTip(_hotkeyLabel, "点击修改全局呼出快捷键");
 
+            _footerPanel.Controls.Add(_updateBadge);
             _footerPanel.Controls.Add(_statusLabel);
             _footerPanel.Controls.Add(_hotkeyLabel);
 
@@ -487,6 +509,8 @@ namespace BlinkNote
 
             ToolStripMenuItem miOpenFolder = new ToolStripMenuItem("打开笔记文件夹", null, delegate { OpenNotesFolder(); });
             ToolStripMenuItem miChangeFolder = new ToolStripMenuItem("更改笔记存放路径...", null, delegate { ChangeNotesFolder(); });
+            ToolStripMenuItem miCheckUpdate = new ToolStripMenuItem("检查更新 (" + UpdateChecker.CurrentVersionDisplay + ")", null, delegate { CheckForUpdates(true); });
+            _miAutoUpdate = new ToolStripMenuItem("自动检查更新", null, delegate { ToggleAutoUpdate(); });
             ToolStripMenuItem miExit = new ToolStripMenuItem("退出瞬笺", null, delegate { ExitApplication(); });
 
             _appMenu.Items.Add(_miShowHide);
@@ -499,9 +523,12 @@ namespace BlinkNote
             _appMenu.Items.Add(miOpacity);
             _appMenu.Items.Add(miHotkey);
             _appMenu.Items.Add(_miAutoStart);
+            _appMenu.Items.Add(_miAutoUpdate);
             _appMenu.Items.Add(new ToolStripSeparator());
             _appMenu.Items.Add(miOpenFolder);
             _appMenu.Items.Add(miChangeFolder);
+            _appMenu.Items.Add(miCheckUpdate);
+            _appMenu.Items.Add(new ToolStripSeparator());
             _appMenu.Items.Add(miExit);
             _appMenu.Opening += delegate { SyncMenuStates(); };
 
@@ -529,6 +556,22 @@ namespace BlinkNote
                 _saveTimer.Stop();
                 SaveActiveNoteNow();
             };
+
+            _updateTimer = new Timer { Interval = 4000 };
+            _updateTimer.Tick += delegate
+            {
+                _updateTimer.Stop();
+                if (_config.AutoCheckUpdate)
+                {
+                    long nowTicks = DateTime.UtcNow.Ticks;
+                    TimeSpan elapsed = new TimeSpan(Math.Max(0, nowTicks - _config.LastUpdateCheckUtc));
+                    if (_config.LastUpdateCheckUtc == 0 || elapsed.TotalHours >= 12.0)
+                    {
+                        CheckForUpdates(false);
+                    }
+                }
+            };
+            _updateTimer.Start();
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -1128,6 +1171,7 @@ namespace BlinkNote
             _editor.ForeColor = _theme.TextPrimary;
 
             _statusLabel.ForeColor = _theme.TextMuted;
+            _updateBadge.ForeColor = _theme.Accent;
             _hotkeyLabel.ForeColor = _theme.TextMuted;
 
             HeaderIconButton[] buttons = new HeaderIconButton[] { _addTabBtn, _pinBtn, _themeBtn, _menuBtn, _closeBtn };
@@ -1226,6 +1270,125 @@ namespace BlinkNote
             AppConfig.SetAutoStart(!currentlyEnabled);
         }
 
+        private void ToggleAutoUpdate()
+        {
+            _config.AutoCheckUpdate = !_config.AutoCheckUpdate;
+            _config.Save();
+        }
+
+        private void CheckForUpdates(bool manual)
+        {
+            if (_checkingUpdate) return;
+            _checkingUpdate = true;
+
+            if (manual && _statusLabel != null)
+            {
+                _statusLabel.Text = "正在检查更新...";
+            }
+
+            UpdateChecker.CheckAsync(delegate(UpdateInfo info, Exception err)
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                BeginInvoke(new Action(delegate
+                {
+                    _checkingUpdate = false;
+                    UpdateStatusText();
+
+                    if (err != null || info == null)
+                    {
+                        if (manual)
+                        {
+                            _modalOpen = true;
+                            try
+                            {
+                                MessageBox.Show(
+                                    this,
+                                    "检查更新失败，请检查网络连接后重试。",
+                                    "检查更新",
+                                    MessageBoxButtons.OK,
+                                    MessageBoxIcon.Warning);
+                            }
+                            finally
+                            {
+                                _modalOpen = false;
+                            }
+                        }
+                        return;
+                    }
+
+                    _config.LastUpdateCheckUtc = DateTime.UtcNow.Ticks;
+                    _config.Save();
+
+                    if (UpdateChecker.IsNewer(info))
+                    {
+                        _pendingUpdate = info;
+                        _updateBadge.Text = "↑ 新版本 " + info.TagName;
+                        _updateBadge.Visible = true;
+
+                        if (manual)
+                        {
+                            ShowUpdateDialog(info);
+                        }
+                        else if (_trayIcon != null)
+                        {
+                            _trayIcon.ShowBalloonTip(
+                                4000,
+                                "瞬笺 BlinkNote 发现新版本",
+                                "新版本 " + info.TagName + " 已发布，呼出窗口点击左下角即可一键更新。",
+                                ToolTipIcon.Info);
+                        }
+                    }
+                    else
+                    {
+                        _updateBadge.Visible = false;
+                        if (manual)
+                        {
+                            _modalOpen = true;
+                            try
+                            {
+                                MessageBox.Show(
+                                    this,
+                                    "当前已是最新版本 (" + UpdateChecker.CurrentVersionDisplay + ")。",
+                                    "检查更新",
+                                    MessageBoxButtons.OK,
+                                    MessageBoxIcon.Information);
+                            }
+                            finally
+                            {
+                                _modalOpen = false;
+                            }
+                        }
+                    }
+                }));
+            });
+        }
+
+        private void ShowUpdateDialog(UpdateInfo info)
+        {
+            if (info == null) return;
+            if (!Visible) ShowAndFocus();
+
+            _modalOpen = true;
+            try
+            {
+                using (UpdateDialog dlg = new UpdateDialog(info, _config.DarkMode))
+                {
+                    if (dlg.ShowDialog(this) == DialogResult.OK && dlg.ReadyToRestart && !string.IsNullOrEmpty(dlg.DownloadedNewExePath))
+                    {
+                        SaveActiveNoteNow();
+                        SaveWindowBounds();
+                        UpdateChecker.LaunchSelfReplaceAndRestart(dlg.DownloadedNewExePath);
+                        ExitApplication();
+                    }
+                }
+            }
+            finally
+            {
+                _modalOpen = false;
+                if (!IsDisposed && Visible) _editor.Focus();
+            }
+        }
+
         private void OpenHotkeySettings()
         {
             if (!Visible) ShowAndFocus();
@@ -1313,6 +1476,7 @@ namespace BlinkNote
             _miAutoHide.Checked = _config.AutoHideOnBlur;
             _miDarkMode.Checked = _config.DarkMode;
             _miAutoStart.Checked = AppConfig.IsAutoStartEnabled();
+            _miAutoUpdate.Checked = _config.AutoCheckUpdate;
         }
 
         private void OpenNotesFolder()

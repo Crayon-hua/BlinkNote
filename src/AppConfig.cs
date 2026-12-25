@@ -27,6 +27,8 @@ namespace BlinkNote
         public double Opacity { get; set; }
         public string CustomNotesDir { get; set; }
         public bool FirstRunNotified { get; set; }
+        public bool AutoCheckUpdate { get; set; }
+        public long LastUpdateCheckUtc { get; set; }
 
         public static string DataDir
         {
@@ -77,6 +79,8 @@ namespace BlinkNote
             Opacity = 0.98;
             CustomNotesDir = "";
             FirstRunNotified = false;
+            AutoCheckUpdate = true;
+            LastUpdateCheckUtc = 0;
         }
 
         public static bool DetectSystemDarkMode()
@@ -119,6 +123,7 @@ namespace BlinkNote
 
                     uint uVal;
                     int iVal;
+                    long lVal;
                     float fVal;
                     double dVal;
                     bool bVal;
@@ -139,6 +144,8 @@ namespace BlinkNote
                     else if (k == "ActiveNoteId") cfg.ActiveNoteId = v;
                     else if (k == "CustomNotesDir") cfg.CustomNotesDir = v;
                     else if (k == "FirstRunNotified" && bool.TryParse(v, out bVal)) cfg.FirstRunNotified = bVal;
+                    else if (k == "AutoCheckUpdate" && bool.TryParse(v, out bVal)) cfg.AutoCheckUpdate = bVal;
+                    else if (k == "LastUpdateCheckUtc" && long.TryParse(v, out lVal)) cfg.LastUpdateCheckUtc = lVal;
                     else if (k == "Opacity" && double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out dVal))
                     {
                         if (dVal >= 0.65 && dVal <= 1.0) cfg.Opacity = dVal;
@@ -171,6 +178,8 @@ namespace BlinkNote
                 sb.AppendLine("ActiveNoteId=" + (ActiveNoteId ?? ""));
                 sb.AppendLine("CustomNotesDir=" + (CustomNotesDir ?? ""));
                 sb.AppendLine("FirstRunNotified=" + FirstRunNotified);
+                sb.AppendLine("AutoCheckUpdate=" + AutoCheckUpdate);
+                sb.AppendLine("LastUpdateCheckUtc=" + LastUpdateCheckUtc);
                 sb.AppendLine("Opacity=" + Opacity.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
                 File.WriteAllText(ConfigPath, sb.ToString(), new UTF8Encoding(false));
             }

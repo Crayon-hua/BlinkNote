@@ -87,15 +87,19 @@ jobs:
 
           极致轻量的 Windows 随手记悬浮便签，纯原生单文件（仅 **${exeSizeKB} KB**），零依赖、不占桌面和任务栏。
 
-          ### 直接下载使用
-          - 推荐直接下载下方 **`BlinkNote.exe`**，双击即可运行（无需安装）
-          - 如需完整说明文件，也可下载 **`BlinkNote-$tag-win.zip`**
+          ### 直接下载或一键命令安装
+          - **PowerShell 一键安装 / 更新**：
+            ```powershell
+            irm https://raw.githubusercontent.com/Crayon-hua/BlinkNote/main/install.ps1 | iex
+            ```
+          - **直接下载单文件**：点击下方 **`BlinkNote.exe`**，双击即可运行（无需安装）
+          - **完整压缩包**：如需说明文档，也可下载 **`BlinkNote-$tag-win.zip`**
 
           ### 快速上手
-          - **`Alt + Q`**：全局一键呼出 / 隐藏（可在窗口右下角或托盘菜单自由改键）
+          - **`Alt + Q`**：全局一键呼出 / 隐藏（支持自定义快捷键）
           - **`Esc`**：立即隐藏回系统托盘
-          - **自动保存**：输入后自动写入本地纯文本（`%AppData%\BlinkNote\notes\`），永不弹保存框
-          - **常用快捷键**：`Ctrl+T` 新建便签页、`Ctrl+Tab` 切换、`Ctrl+Shift+D` 插入时间戳、`Ctrl+滚轮` 缩放字号
+          - **自动保存**：首次启动提示笔记存放路径，支持随时自定义目录
+          - **自动更新**：内置版本检测，支持一键下载更新并重启
           "@
 
           $notesFile = "dist\release-notes.md"

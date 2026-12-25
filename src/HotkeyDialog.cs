@@ -725,4 +725,209 @@ namespace BlinkNote
             NativeMethods.ApplyWin11WindowStyle(Handle, _isDark, _theme.DwmBorderColorRef);
         }
     }
+
+    internal sealed class UpdateDialog : Form
+    {
+        public string DownloadedNewExePath { get; private set; }
+        public bool ReadyToRestart { get; private set; }
+
+        private readonly UpdateInfo _info;
+        private readonly bool _isDark;
+        private readonly ThemePalette _theme;
+        private readonly Label _statusLabel;
+        private readonly ProgressBar _progressBar;
+        private readonly Button _updateBtn;
+        private readonly Button _browserBtn;
+        private readonly Button _laterBtn;
+        private bool _downloading;
+
+        public UpdateDialog(UpdateInfo info, bool isDark)
+        {
+            _info = info;
+            _isDark = isDark;
+            _theme = ThemePalette.ForMode(isDark);
+
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Text = "发现新版本";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = _theme.WindowBg;
+            ForeColor = _theme.TextPrimary;
+            Font = new Font("Microsoft YaHei UI", 9.5f);
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+
+            TableLayoutPanel root = new TableLayoutPanel
+            {
+                ColumnCount = 1,
+                RowCount = 5,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(20, 18, 20, 18)
+            };
+
+            Label heading = new Label
+            {
+                Text = string.Format("瞬笺 BlinkNote {0} 已发布", info.TagName),
+                AutoSize = true,
+                Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold),
+                ForeColor = _theme.TextPrimary,
+                Margin = new Padding(0, 0, 0, 6)
+            };
+
+            Label verInfo = new Label
+            {
+                Text = string.Format("当前版本：{0}  →  最新版本：{1}", UpdateChecker.CurrentVersionDisplay, info.TagName),
+                AutoSize = true,
+                ForeColor = _theme.Accent,
+                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
+                Margin = new Padding(0, 0, 0, 10)
+            };
+
+            _statusLabel = new Label
+            {
+                Text = "点击「立即更新并重启」将自动下载最新单文件并无缝重启（你的所有笔记不会丢失）。",
+                AutoSize = true,
+                MaximumSize = new Size(410, 0),
+                ForeColor = _theme.TextMuted,
+                Margin = new Padding(0, 0, 0, 10)
+            };
+
+            _progressBar = new ProgressBar
+            {
+                Width = 410,
+                Height = 14,
+                Minimum = 0,
+                Maximum = 100,
+                Value = 0,
+                Visible = false,
+                Margin = new Padding(0, 0, 0, 12)
+            };
+
+            TableLayoutPanel btnRow = new TableLayoutPanel
+            {
+                ColumnCount = 4,
+                RowCount = 1,
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                Margin = new Padding(0, 6, 0, 0)
+            };
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            _browserBtn = CreateButton("前往发布页", false);
+            _browserBtn.Click += delegate
+            {
+                try { Process.Start(_info.ReleasePageUrl); } catch { }
+            };
+
+            _laterBtn = CreateButton("稍后再说", false);
+            _laterBtn.Margin = new Padding(0, 0, 8, 0);
+            _laterBtn.DialogResult = DialogResult.Cancel;
+
+            _updateBtn = CreateButton("立即更新并重启", true);
+            _updateBtn.Click += OnStartUpdateClick;
+
+            btnRow.Controls.Add(_browserBtn, 0, 0);
+            btnRow.Controls.Add(_laterBtn, 2, 0);
+            btnRow.Controls.Add(_updateBtn, 3, 0);
+
+            root.Controls.Add(heading, 0, 0);
+            root.Controls.Add(verInfo, 0, 1);
+            root.Controls.Add(_statusLabel, 0, 2);
+            root.Controls.Add(_progressBar, 0, 3);
+            root.Controls.Add(btnRow, 0, 4);
+
+            Controls.Add(root);
+            CancelButton = _laterBtn;
+        }
+
+        private void OnStartUpdateClick(object sender, EventArgs e)
+        {
+            if (_downloading) return;
+            _downloading = true;
+            _updateBtn.Enabled = false;
+            _laterBtn.Enabled = false;
+            _progressBar.Visible = true;
+            _progressBar.Style = ProgressBarStyle.Marquee;
+            _statusLabel.Text = "正在下载 " + _info.TagName + " ...";
+            _statusLabel.ForeColor = _theme.TextMuted;
+
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    string path = UpdateChecker.DownloadUpdateFile(_info.DownloadUrl, delegate(int pct)
+                    {
+                        if (!IsDisposed && IsHandleCreated)
+                        {
+                            BeginInvoke(new Action(delegate
+                            {
+                                _progressBar.Style = ProgressBarStyle.Continuous;
+                                _progressBar.Value = Math.Max(0, Math.Min(100, pct));
+                                _statusLabel.Text = string.Format("正在下载 {0} ... {1}%", _info.TagName, pct);
+                            }));
+                        }
+                    });
+
+                    if (!IsDisposed && IsHandleCreated)
+                    {
+                        BeginInvoke(new Action(delegate
+                        {
+                            DownloadedNewExePath = path;
+                            ReadyToRestart = true;
+                            DialogResult = DialogResult.OK;
+                            Close();
+                        }));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (!IsDisposed && IsHandleCreated)
+                    {
+                        BeginInvoke(new Action(delegate
+                        {
+                            _downloading = false;
+                            _updateBtn.Enabled = true;
+                            _laterBtn.Enabled = true;
+                            _progressBar.Visible = false;
+                            _statusLabel.Text = "自动下载失败：" + ex.Message + "（可点击左侧「前往发布页」手动下载）";
+                            _statusLabel.ForeColor = _theme.SavingDot;
+                        }));
+                    }
+                }
+            });
+        }
+
+        private Button CreateButton(string text, bool primary)
+        {
+            Button btn = new Button
+            {
+                Text = text,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(84, 32),
+                Padding = new Padding(10, 2, 10, 2),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = primary ? _theme.Accent : _theme.TabActiveBg,
+                ForeColor = primary ? Color.White : _theme.TextPrimary,
+                Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderColor = primary ? _theme.Accent : _theme.Border;
+            btn.FlatAppearance.BorderSize = 1;
+            return btn;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            NativeMethods.ApplyWin11WindowStyle(Handle, _isDark, _theme.DwmBorderColorRef);
+        }
+    }
 }

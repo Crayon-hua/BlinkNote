@@ -1,49 +1,89 @@
+<div align="center">
+
 # 瞬笺 BlinkNote
 
-一个极致轻量的 Windows 随手记悬浮小工具——纯原生单文件 EXE（仅约 53 KB），平时安静躲在系统托盘，快捷键一按秒出，写完自动保存，按 `Esc` 立刻隐身。
+**一款极致轻量的 Windows 随手记悬浮便签**
 
-## 下载使用
+一按即现，写完即藏，自动保存，零桌面负担。
 
-前往 [Releases 页面](https://github.com/Crayon-hua/BlinkNote/releases/latest) 直接下载 **`BlinkNote.exe`**，双击即可运行，无需安装任何运行时。
+[![Release](https://img.shields.io/github/v/release/Crayon-hua/BlinkNote?style=flat-square&color=4F8CFF)](https://github.com/Crayon-hua/BlinkNote/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square)](#快速获取)
+[![Size](https://img.shields.io/badge/Single%20EXE-~80%20KB-2EA043?style=flat-square)](#快速获取)
+[![License](https://img.shields.io/github/license/Crayon-hua/BlinkNote?style=flat-square)](LICENSE)
 
-## 核心特点
+</div>
 
-- **全局快捷键秒呼出 / 隐藏**：默认 `Alt + Q`（可点击右下角或托盘菜单自由修改）
-- **零保存焦虑**：输入停顿约 0.3 秒自动写入本地纯文本，隐藏 / 退出 / 关机均强制保存
-- **不占桌面、不占任务栏**：平时只驻留右下角托盘图标，需要时才浮现
-- **轻量化多便签页**：支持多个临时标签页，双击重命名，中键 / 右键删除
-- **Windows 11 原生质感**：原生圆角、深浅主题一键切换、深色滚动条、透明度调节、窗口置顶、可选「点击外部自动隐藏」与「开机静默自启」
+---
 
-## 常用快捷键
+## 简介
 
-| 快捷键 | 功能 |
-| --- | --- |
-| `Alt + Q` | 全局呼出 / 隐藏（可自定义） |
-| `Esc` | 立即隐藏到托盘 |
-| `Ctrl + T` | 新建便签页 |
-| `Ctrl + W` | 删除当前便签页 |
-| `Ctrl + Tab` / `Ctrl + Shift + Tab` | 切换便签页 |
-| `Ctrl + Shift + D` | 插入当前时间戳 |
-| `Ctrl + 滚轮` 或 `Ctrl + +/-` | 缩放字号（`Ctrl + 0` 复位） |
+当你只想随手记下一段话、一个链接、一串命令或临时待办时，不必再打开厚重的笔记软件、纠结保存路径，也不用让便签占满桌面。
 
-## 数据存放位置
+**瞬笺（BlinkNote）** 平时安静驻留在系统托盘，按下全局快捷键瞬间呼出，输入即自动保存为本地纯文本，按下 `Esc` 立刻隐身。纯原生单文件，无需安装任何运行环境。
 
-- 首次启动会自动弹出存放路径提示，并支持随时一键更改存放目录（托盘 / 菜单 →「更改笔记存放路径...」）
-- 默认配置文件：`%AppData%\BlinkNote\config.ini`
-- 默认笔记纯文本：`%AppData%\BlinkNote\notes\*.txt`
-- 也支持通过环境变量 `BLINKNOTE_DATA_DIR` 自定义配置与数据目录
+---
 
-## 本地编译与自动发版
+## 快速获取
 
-使用 Windows 系统自带的 .NET Framework 编译器，无需安装额外 SDK：
+### 方式一：一键命令下载安装 / 更新（推荐）
+
+打开 Windows PowerShell，粘贴并运行以下命令，即可自动拉取最新版本并启动：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\build.ps1
+irm https://raw.githubusercontent.com/Crayon-hua/BlinkNote/main/install.ps1 | iex
 ```
 
-推送形如 `v*` 的标签即可触发 GitHub Actions 自动编译并发布 Release：
+> 重复运行该命令同样可以一键覆盖更新到最新版本，原有笔记不会丢失。
 
-```bash
-git tag v1.0.1
-git push origin v1.0.1
-```
+### 方式二：直接下载单文件
+
+* 直接下载最新版可执行文件：[**BlinkNote.exe**](https://github.com/Crayon-hua/BlinkNote/releases/latest/download/BlinkNote.exe)
+* 查看所有历史版本与说明：[**Releases 页面**](https://github.com/Crayon-hua/BlinkNote/releases/latest)
+
+下载后直接双击即可使用，绿色便携，无需安装。
+
+---
+
+## 核心功能
+
+* **全局快捷键一键呼出与隐藏**
+  * 默认 `Alt + Q` 呼出/隐藏，支持在设置中直接按下组合键或手动点选自定义（支持 `Ctrl` / `Alt` / `Shift` / `Win`）。
+  * 按 `Esc` 立刻隐藏回系统托盘，平时不占桌面、不占任务栏。
+* **输入即自动保存，告别保存弹窗**
+  * 实时自动保存为本地纯文本（`.txt`），隐藏、退出或关机时均会自动落盘。
+  * 首次使用时主动提示文件存放路径，并支持随时一键更改保存目录（自动迁移已有笔记）。
+* **极简多便签页**
+  * 支持创建多个临时便签页，双击标签即可重命名，中键或右键可快速清理与删除。
+* **自动检查与一键更新**
+  * 内置版本更新检测，发现新版本时在窗口左下角温和提示，支持一键下载更新并无缝重启；也可随时在菜单中手动点击「检查更新」。
+* **舒适的原生细节体验**
+  * Windows 11 原生圆角外观，支持深色 / 浅色主题一键切换（首次启动自动跟随系统）。
+  * 支持窗口置顶、透明度调节、八方向顺滑拖拽缩放、点击外部自动隐藏、开机静默自启。
+  * 单实例运行机制，避免重复启动产生多个窗口。
+
+---
+
+## 快捷键一览
+
+| 快捷键 | 功能说明 |
+| --- | --- |
+| `Alt + Q` | 全局呼出 / 隐藏窗口（可自定义） |
+| `Esc` | 立即隐藏回系统托盘 |
+| `Ctrl + T` | 新建便签页 |
+| `Ctrl + W` | 删除当前便签页 |
+| `Ctrl + Tab` / `Ctrl + Shift + Tab` | 切换上一个 / 下一个便签页 |
+| `Ctrl + Shift + D` | 在光标处插入当前时间戳 |
+| `Ctrl + 滚轮` 或 `Ctrl + +/-` | 放大 / 缩小编辑器字号（`Ctrl + 0` 复位） |
+
+---
+
+## 数据与隐私
+
+* **完全本地离线存储**：所有笔记均以标准 UTF-8 纯文本（`.txt`）保存在本地目录（默认为 `%AppData%\BlinkNote\notes\`，可在菜单中随时查看或更改目录）。
+* **无账号、无广告、无数据上传**：联网请求仅用于检查与下载 GitHub 官方 Releases 更新（可在菜单中随时关闭「自动检查更新」）。
+
+---
+
+## 开源协议
+
+本项目基于 [LICENSE](LICENSE) 开源发布。
