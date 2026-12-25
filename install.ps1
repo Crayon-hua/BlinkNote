@@ -52,6 +52,16 @@ if ($running) {
 
 Move-Item -Path $tempPath -Destination $exePath -Force
 
+# Update auto-start path if already enabled so it always points to the latest installed copy
+try {
+    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $existing = Get-ItemProperty -Path $runKey -Name 'BlinkNote' -ErrorAction SilentlyContinue
+    if ($existing -and $existing.BlinkNote) {
+        Set-ItemProperty -Path $runKey -Name 'BlinkNote' -Value "`"$exePath`" --silent"
+    }
+} catch {
+}
+
 # Create Start Menu shortcut
 try {
     $startMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'

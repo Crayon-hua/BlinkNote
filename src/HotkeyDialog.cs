@@ -119,6 +119,7 @@ namespace BlinkNote
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
+            TopMost = true;
             StartPosition = FormStartPosition.CenterParent;
             BackColor = _theme.WindowBg;
             ForeColor = _theme.TextPrimary;
@@ -262,7 +263,13 @@ namespace BlinkNote
 
             SyncControlsFromSelection("按下组合键即可录入，点击「确定」保存生效");
 
-            Shown += delegate { _captureBox.Focus(); };
+            Shown += delegate
+            {
+                BringToFront();
+                NativeMethods.ForceForeground(Handle);
+                Activate();
+                _captureBox.Focus();
+            };
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -477,6 +484,7 @@ namespace BlinkNote
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
+            TopMost = true;
             StartPosition = FormStartPosition.CenterParent;
             BackColor = _theme.WindowBg;
             ForeColor = _theme.TextPrimary;
@@ -582,6 +590,7 @@ namespace BlinkNote
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
+            TopMost = true;
             StartPosition = FormStartPosition.CenterParent;
             BackColor = _theme.WindowBg;
             ForeColor = _theme.TextPrimary;
@@ -754,6 +763,7 @@ namespace BlinkNote
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
+            TopMost = true;
             StartPosition = FormStartPosition.CenterParent;
             BackColor = _theme.WindowBg;
             ForeColor = _theme.TextPrimary;
@@ -951,6 +961,7 @@ namespace BlinkNote
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
+            TopMost = true;
             StartPosition = FormStartPosition.CenterParent;
             BackColor = _theme.WindowBg;
             ForeColor = _theme.TextPrimary;

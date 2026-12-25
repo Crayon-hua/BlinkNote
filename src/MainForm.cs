@@ -237,6 +237,9 @@ namespace BlinkNote
 
         private Timer _saveTimer;
         private Timer _updateTimer;
+        private Timer _blurWatchTimer;
+        private int _shownAtTick;
+        private readonly uint _currentPid;
         private UpdateInfo _pendingUpdate;
         private bool _checkingUpdate;
 
@@ -244,6 +247,7 @@ namespace BlinkNote
         {
             _activateMsg = activateMsg;
             _startSilent = startSilent;
+            _currentPid = (uint)Process.GetCurrentProcess().Id;
             _config = AppConfig.Load();
             _store = new NoteStore(_config.ResolvedNotesDir);
             _store.Load();
@@ -575,6 +579,76 @@ namespace BlinkNote
                 }
             };
             _updateTimer.Start();
+
+            _blurWatchTimer = new Timer { Interval = 150 };
+            _blurWatchTimer.Tick += OnBlurWatchTick;
+        }
+
+        private void OnBlurWatchTick(object sender, EventArgs e)
+        {
+            if (!Visible || !_config.AutoHideOnBlur || _modalOpen)
+            {
+                _blurWatchTimer.Stop();
+                return;
+            }
+            if (_appMenu != null && _appMenu.Visible)
+            {
+                return;
+            }
+            if (unchecked(Environment.TickCount - _shownAtTick) < 300)
+            {
+                return;
+            }
+
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            if (fg == IntPtr.Zero || fg == Handle)
+            {
+                return;
+            }
+
+            uint fgPid;
+            NativeMethods.GetWindowThreadProcessId(fg, out fgPid);
+            if (fgPid != _currentPid)
+            {
+                HideToTray();
+            }
+        }
+
+        private void BeginModal()
+        {
+            _modalOpen = true;
+            if (_blurWatchTimer != null) _blurWatchTimer.Stop();
+            TopMost = false;
+        }
+
+        private void EndModal()
+        {
+            _modalOpen = false;
+            if (!IsDisposed)
+            {
+                TopMost = _config.TopMost;
+                if (Visible && !_uninstalling)
+                {
+                    _shownAtTick = Environment.TickCount;
+                    NativeMethods.ForceForeground(Handle);
+                    Activate();
+                    _editor.Focus();
+                    SyncBlurWatchTimer();
+                }
+            }
+        }
+
+        private void SyncBlurWatchTimer()
+        {
+            if (_blurWatchTimer == null) return;
+            if (Visible && _config.AutoHideOnBlur && !_modalOpen)
+            {
+                _blurWatchTimer.Start();
+            }
+            else
+            {
+                _blurWatchTimer.Stop();
+            }
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -595,7 +669,9 @@ namespace BlinkNote
             }
             else
             {
+                _shownAtTick = Environment.TickCount;
                 FocusEditorEnd();
+                SyncBlurWatchTimer();
                 if (!_config.FirstRunNotified)
                 {
                     BeginInvoke(new Action(MaybeShowFirstRunPrompt));
@@ -607,7 +683,7 @@ namespace BlinkNote
         {
             if (_config.FirstRunNotified) return;
 
-            _modalOpen = true;
+            BeginModal();
             try
             {
                 using (FirstRunDialog dlg = new FirstRunDialog(_store.NotesDir, _config.GetHotkeyDisplayString(), _config.DarkMode))
@@ -623,8 +699,7 @@ namespace BlinkNote
             }
             finally
             {
-                _modalOpen = false;
-                if (Visible) FocusEditorEnd();
+                EndModal();
             }
         }
 
@@ -634,7 +709,10 @@ namespace BlinkNote
             SaveActiveNoteNow();
             if (_config.AutoHideOnBlur && !_modalOpen && Visible && !_appMenu.Visible)
             {
-                Hide();
+                if (unchecked(Environment.TickCount - _shownAtTick) >= 250)
+                {
+                    HideToTray();
+                }
             }
         }
 
@@ -947,7 +1025,7 @@ namespace BlinkNote
         private void RenameNoteTab(NoteItem item)
         {
             if (item == null) return;
-            _modalOpen = true;
+            BeginModal();
             try
             {
                 using (RenameTabDialog dlg = new RenameTabDialog(item.Title, _config.DarkMode))
@@ -961,8 +1039,7 @@ namespace BlinkNote
             }
             finally
             {
-                _modalOpen = false;
-                _editor.Focus();
+                EndModal();
             }
         }
 
@@ -976,7 +1053,7 @@ namespace BlinkNote
 
             if (!string.IsNullOrWhiteSpace(item.Content))
             {
-                _modalOpen = true;
+                BeginModal();
                 DialogResult res;
                 try
                 {
@@ -989,7 +1066,7 @@ namespace BlinkNote
                 }
                 finally
                 {
-                    _modalOpen = false;
+                    EndModal();
                 }
                 if (res != DialogResult.Yes) return;
             }
@@ -1222,6 +1299,7 @@ namespace BlinkNote
 
         private void ShowAndFocus()
         {
+            _shownAtTick = Environment.TickCount;
             if (!Visible)
             {
                 Show();
@@ -1235,6 +1313,7 @@ namespace BlinkNote
             NativeMethods.ForceForeground(Handle);
             Activate();
             FocusEditorEnd();
+            SyncBlurWatchTimer();
             MaybeShowFirstRunPrompt();
         }
 
@@ -1247,6 +1326,7 @@ namespace BlinkNote
 
         private void HideToTray()
         {
+            if (_blurWatchTimer != null) _blurWatchTimer.Stop();
             SaveActiveNoteNow();
             SaveWindowBounds();
             Hide();
@@ -1265,6 +1345,13 @@ namespace BlinkNote
         {
             _config.AutoHideOnBlur = !_config.AutoHideOnBlur;
             _config.Save();
+            if (Visible)
+            {
+                _shownAtTick = Environment.TickCount;
+                NativeMethods.ForceForeground(Handle);
+                Activate();
+            }
+            SyncBlurWatchTimer();
         }
 
         private void ToggleDarkMode()
@@ -1308,7 +1395,7 @@ namespace BlinkNote
                     {
                         if (manual)
                         {
-                            _modalOpen = true;
+                            BeginModal();
                             try
                             {
                                 MessageBox.Show(
@@ -1320,7 +1407,7 @@ namespace BlinkNote
                             }
                             finally
                             {
-                                _modalOpen = false;
+                                EndModal();
                             }
                         }
                         return;
@@ -1353,7 +1440,7 @@ namespace BlinkNote
                         _updateBadge.Visible = false;
                         if (manual)
                         {
-                            _modalOpen = true;
+                            BeginModal();
                             try
                             {
                                 MessageBox.Show(
@@ -1365,7 +1452,7 @@ namespace BlinkNote
                             }
                             finally
                             {
-                                _modalOpen = false;
+                                EndModal();
                             }
                         }
                     }
@@ -1378,7 +1465,7 @@ namespace BlinkNote
             if (info == null) return;
             if (!Visible) ShowAndFocus();
 
-            _modalOpen = true;
+            BeginModal();
             try
             {
                 using (UpdateDialog dlg = new UpdateDialog(info, _config.DarkMode))
@@ -1394,15 +1481,14 @@ namespace BlinkNote
             }
             finally
             {
-                _modalOpen = false;
-                if (!IsDisposed && Visible) _editor.Focus();
+                EndModal();
             }
         }
 
         private void OpenHotkeySettings()
         {
             if (!Visible) ShowAndFocus();
-            _modalOpen = true;
+            BeginModal();
             UnregisterGlobalHotkey();
             try
             {
@@ -1439,8 +1525,7 @@ namespace BlinkNote
             }
             finally
             {
-                _modalOpen = false;
-                if (Visible) _editor.Focus();
+                EndModal();
             }
         }
 
@@ -1504,7 +1589,7 @@ namespace BlinkNote
         private void ChangeNotesFolder()
         {
             if (!Visible) ShowAndFocus();
-            _modalOpen = true;
+            BeginModal();
             try
             {
                 using (FolderBrowserDialog fbd = new FolderBrowserDialog())
@@ -1526,8 +1611,7 @@ namespace BlinkNote
             }
             finally
             {
-                _modalOpen = false;
-                if (Visible) _editor.Focus();
+                EndModal();
             }
         }
 
@@ -1563,7 +1647,7 @@ namespace BlinkNote
                 SaveActiveNoteNow();
             }
 
-            _modalOpen = true;
+            BeginModal();
             try
             {
                 using (UninstallDialog dlg = new UninstallDialog(summary, _config.DarkMode))
@@ -1578,8 +1662,7 @@ namespace BlinkNote
             }
             finally
             {
-                _modalOpen = false;
-                if (!IsDisposed && !_uninstalling && Visible) _editor.Focus();
+                EndModal();
             }
         }
 

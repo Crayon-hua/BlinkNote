@@ -72,6 +72,12 @@ namespace BlinkNote
         public static extern bool SetForegroundWindow(IntPtr hWnd);
 
         [DllImport("user32.dll")]
+        public static extern bool BringWindowToTop(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr SetActiveWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
         public static extern IntPtr GetForegroundWindow();
 
         [DllImport("user32.dll")]
@@ -168,18 +174,22 @@ namespace BlinkNote
             if (fg == handle) return;
 
             uint fgPid;
-            uint fgThread = GetWindowThreadProcessId(fg, out fgPid);
+            uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out fgPid) : 0;
             uint curThread = GetCurrentThreadId();
 
             if (fgThread != 0 && fgThread != curThread)
             {
                 AttachThreadInput(fgThread, curThread, true);
+                BringWindowToTop(handle);
                 SetForegroundWindow(handle);
+                SetActiveWindow(handle);
                 AttachThreadInput(fgThread, curThread, false);
             }
             else
             {
+                BringWindowToTop(handle);
                 SetForegroundWindow(handle);
+                SetActiveWindow(handle);
             }
         }
     }
