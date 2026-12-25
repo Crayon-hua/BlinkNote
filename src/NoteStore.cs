@@ -260,6 +260,44 @@ namespace BlinkNote
             SaveIndex();
         }
 
+        public void ReconcileNoteImages(NoteItem item)
+        {
+            if (item == null || item.ImageFiles.Count == 0) return;
+
+            HashSet<string> referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string content = item.Content ?? "";
+            foreach (System.Text.RegularExpressions.Match m in InlineImageHelper.InlineImageTagRegex.Matches(content))
+            {
+                string fn = m.Groups[1].Value.Trim();
+                if (fn.Length > 0) referenced.Add(fn);
+            }
+
+            List<string> removed = new List<string>();
+            foreach (string existing in item.ImageFiles)
+            {
+                if (!referenced.Contains(existing))
+                {
+                    removed.Add(existing);
+                }
+            }
+
+            if (removed.Count == 0) return;
+
+            foreach (string fn in removed)
+            {
+                item.ImageFiles.Remove(fn);
+                try
+                {
+                    string fullPath = GetImagePath(fn);
+                    if (File.Exists(fullPath)) File.Delete(fullPath);
+                }
+                catch
+                {
+                }
+            }
+            TryRemoveEmptyImagesDir();
+        }
+
         public string GetImagePath(string fileName)
         {
             return Path.Combine(ImagesDir, fileName ?? "");

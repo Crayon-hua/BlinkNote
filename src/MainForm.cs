@@ -915,7 +915,13 @@ namespace BlinkNote
             {
                 if (unchecked(Environment.TickCount - _shownAtTick) >= 250)
                 {
-                    HideToTray();
+                    IntPtr fg = NativeMethods.GetForegroundWindow();
+                    uint fgPid = 0;
+                    if (fg != IntPtr.Zero) NativeMethods.GetWindowThreadProcessId(fg, out fgPid);
+                    if (fgPid != _currentPid)
+                    {
+                        HideToTray();
+                    }
                 }
             }
         }
@@ -939,6 +945,7 @@ namespace BlinkNote
             {
                 CloseAllDetachedForms(true);
                 SaveActiveNoteNow();
+                if (_activeNote != null) _store.ReconcileNoteImages(_activeNote);
                 SaveWindowBounds();
             }
             else
@@ -1077,8 +1084,10 @@ namespace BlinkNote
         {
             if (e.Button == MouseButtons.Left && e.Clicks == 1)
             {
+                Point cur = Cursor.Position;
+                IntPtr lParam = (IntPtr)(((cur.Y & 0xFFFF) << 16) | (cur.X & 0xFFFF));
                 NativeMethods.ReleaseCapture();
-                NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, (IntPtr)NativeMethods.HTCAPTION, IntPtr.Zero);
+                NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, (IntPtr)NativeMethods.HTCAPTION, lParam);
             }
         }
 
@@ -1132,6 +1141,10 @@ namespace BlinkNote
             }
 
             SaveActiveNoteNow();
+            if (_activeNote != null && _activeNote != note)
+            {
+                _store.ReconcileNoteImages(_activeNote);
+            }
 
             _activeNote = note;
             _config.ActiveNoteId = note.Id;
@@ -1218,7 +1231,11 @@ namespace BlinkNote
                     Point cur = Cursor.Position;
                     int dy = Math.Abs(cur.Y - pressScreenPt.Y);
                     Rectangle headerScreen = _headerPanel.RectangleToScreen(_headerPanel.ClientRectangle);
-                    bool pulledOut = dy >= 28 || cur.Y < headerScreen.Top - 14 || cur.Y > headerScreen.Bottom + 16;
+                    bool pulledOut = dy >= 26
+                        || cur.Y < headerScreen.Top - 14
+                        || cur.Y > headerScreen.Bottom + 14
+                        || cur.X < headerScreen.Left - 24
+                        || cur.X > headerScreen.Right + 24;
 
                     if (pulledOut)
                     {
@@ -1227,7 +1244,7 @@ namespace BlinkNote
                         tab.Capture = false;
                         if (GetDockedNotes().Count <= 1)
                         {
-                            ShowToast("至少保留 1 个主标签页（Ctrl+T 可新建）");
+                            ShowToast("需至少 2 个标签页才可拆出独立窗口（Ctrl+T 新建）");
                             return;
                         }
                         DetachNoteTab(item, true);
@@ -1274,19 +1291,33 @@ namespace BlinkNote
             if (item == null || _detachedForms.ContainsKey(item.Id)) return;
             if (GetDockedNotes().Count <= 1)
             {
-                ShowToast("至少保留 1 个主标签页（Ctrl+T 可新建）");
+                ShowToast("需至少 2 个标签页才可拆出独立窗口（Ctrl+T 新建）");
                 return;
             }
 
             if (item == _activeNote)
             {
                 SaveActiveNoteNow();
+                _store.ReconcileNoteImages(_activeNote);
             }
 
+            _shownAtTick = Environment.TickCount;
+
             Point cur = Cursor.Position;
-            Point initLoc = beginDragImmediately
-                ? new Point(cur.X - 110, cur.Y - 18)
-                : new Point(Left + 36, Top + 36);
+            Point initLoc;
+            if (beginDragImmediately)
+            {
+                initLoc = new Point(cur.X - 110, Math.Max(cur.Y - 18, Top + _headerPanel.Height + 16));
+            }
+            else
+            {
+                // Place side-by-side next to MainForm like two independent browser windows
+                Rectangle wa = Screen.FromControl(this).WorkingArea;
+                int rightX = Right + 14;
+                int leftX = Left - 380 - 14;
+                int targetX = (rightX + 380 <= wa.Right) ? rightX : (leftX >= wa.Left ? leftX : Left + 40);
+                initLoc = new Point(targetX, Top);
+            }
 
             DetachedNoteForm detached = new DetachedNoteForm(this, item, _store, _config, initLoc);
             _detachedForms[item.Id] = detached;
@@ -1314,14 +1345,11 @@ namespace BlinkNote
             }
         }
 
-        public bool IsPointInDockZone(Point screenCursor, Rectangle draggedBounds)
+        public bool IsPointInDockZone(Point screenCursor)
         {
             if (!Visible || WindowState == FormWindowState.Minimized) return false;
-            Rectangle headerZone = new Rectangle(Left - 24, Top - 24, Width + 48, 86);
-            if (headerZone.Contains(screenCursor)) return true;
-
-            Rectangle draggedHeader = new Rectangle(draggedBounds.Left, draggedBounds.Top, draggedBounds.Width, 42);
-            return headerZone.IntersectsWith(draggedHeader);
+            Rectangle headerZone = new Rectangle(Left - 12, Top - 12, Width + 24, _headerPanel.Height + 20);
+            return headerZone.Contains(screenCursor);
         }
 
         public void SetDockDropHighlight(bool active)
@@ -2355,6 +2383,7 @@ namespace BlinkNote
         {
             if (_blurWatchTimer != null) _blurWatchTimer.Stop();
             SaveActiveNoteNow();
+            if (_activeNote != null) _store.ReconcileNoteImages(_activeNote);
             SaveWindowBounds();
             Hide();
         }

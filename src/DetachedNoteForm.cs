@@ -39,6 +39,7 @@ namespace BlinkNote
         private bool _isSaving;
         private bool _isClosingForDockOrExit;
         private bool _isDraggingWindow;
+        private bool _hasLeftDockZone;
 
         public DetachedNoteForm(MainForm ownerMain, NoteItem note, NoteStore store, AppConfig config, Point initialLocation)
         {
@@ -47,6 +48,7 @@ namespace BlinkNote
             _store = store;
             _config = config;
             _theme = ThemePalette.ForMode(_config.DarkMode);
+            _hasLeftDockZone = true;
 
             Text = note.Title + " · 瞬笺";
             FormBorderStyle = FormBorderStyle.None;
@@ -264,8 +266,11 @@ namespace BlinkNote
         public void BeginImmediateDrag()
         {
             _isDraggingWindow = true;
+            _hasLeftDockZone = false;
+            Point cur = Cursor.Position;
+            IntPtr lParam = (IntPtr)(((cur.Y & 0xFFFF) << 16) | (cur.X & 0xFFFF));
             NativeMethods.ReleaseCapture();
-            NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, (IntPtr)NativeMethods.HTCAPTION, IntPtr.Zero);
+            NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, (IntPtr)NativeMethods.HTCAPTION, lParam);
         }
 
         public void ApplyTheme()
@@ -321,6 +326,7 @@ namespace BlinkNote
         {
             _isClosingForDockOrExit = true;
             SaveNow();
+            _store.ReconcileNoteImages(Note);
             Close();
         }
 
@@ -329,6 +335,7 @@ namespace BlinkNote
             if (_isClosingForDockOrExit) return;
             _isClosingForDockOrExit = true;
             SaveNow();
+            _store.ReconcileNoteImages(Note);
             _ownerMain.SetDockDropHighlight(false);
             _ownerMain.DockBackDetachedNote(this);
             Close();
@@ -360,10 +367,12 @@ namespace BlinkNote
         {
             base.OnResizeEnd(e);
             bool wasDragging = _isDraggingWindow;
+            bool allowDock = _hasLeftDockZone;
             _isDraggingWindow = false;
+            _hasLeftDockZone = true;
             _ownerMain.SetDockDropHighlight(false);
 
-            if (wasDragging && _ownerMain.IsPointInDockZone(Cursor.Position, Bounds))
+            if (wasDragging && allowDock && _ownerMain.IsPointInDockZone(Cursor.Position))
             {
                 DockBackToMain();
             }
@@ -385,8 +394,12 @@ namespace BlinkNote
             if (m.Msg == WM_MOVING)
             {
                 _isDraggingWindow = true;
-                bool over = _ownerMain.IsPointInDockZone(Cursor.Position, Bounds);
-                _ownerMain.SetDockDropHighlight(over);
+                bool over = _ownerMain.IsPointInDockZone(Cursor.Position);
+                if (!over)
+                {
+                    _hasLeftDockZone = true;
+                }
+                _ownerMain.SetDockDropHighlight(_hasLeftDockZone && over);
             }
             else if (m.Msg == NativeMethods.WM_NCHITTEST)
             {
@@ -432,8 +445,11 @@ namespace BlinkNote
             if (e.Button == MouseButtons.Left && e.Clicks == 1)
             {
                 _isDraggingWindow = true;
+                _hasLeftDockZone = !_ownerMain.IsPointInDockZone(Cursor.Position);
+                Point cur = Cursor.Position;
+                IntPtr lParam = (IntPtr)(((cur.Y & 0xFFFF) << 16) | (cur.X & 0xFFFF));
                 NativeMethods.ReleaseCapture();
-                NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, (IntPtr)NativeMethods.HTCAPTION, IntPtr.Zero);
+                NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, (IntPtr)NativeMethods.HTCAPTION, lParam);
             }
         }
 
