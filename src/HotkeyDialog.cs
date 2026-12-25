@@ -1,20 +1,110 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Windows.Forms;
 
 namespace BlinkNote
 {
+    internal sealed class KeyOption
+    {
+        public Keys Key { get; private set; }
+        public string Label { get; private set; }
+
+        public KeyOption(Keys key)
+        {
+            Key = key;
+            Label = AppConfig.FormatKeyName(key);
+        }
+
+        public override string ToString()
+        {
+            return Label;
+        }
+    }
+
+    internal sealed class HotkeyCaptureBox : Control
+    {
+        public ThemePalette Palette { get; set; }
+        public bool IsActive { get; private set; }
+
+        public HotkeyCaptureBox()
+        {
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.UserPaint |
+                ControlStyles.Selectable,
+                true);
+            TabStop = true;
+            Cursor = Cursors.Hand;
+            ImeMode = ImeMode.Disable;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            NativeMethods.DisableIme(Handle);
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            IsActive = true;
+            Invalidate();
+            base.OnGotFocus(e);
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            IsActive = false;
+            Invalidate();
+            base.OnLostFocus(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            Focus();
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            ThemePalette p = Palette ?? ThemePalette.Dark;
+            Graphics g = e.Graphics;
+            g.Clear(p.TabActiveBg);
+
+            Color borderColor = IsActive ? p.Accent : p.Border;
+            float borderWidth = IsActive ? 2f : 1f;
+            using (Pen pen = new Pen(borderColor, borderWidth))
+            {
+                g.DrawRectangle(pen, 1, 1, Width - 3, Height - 3);
+            }
+
+            TextRenderer.DrawText(
+                g,
+                Text ?? "",
+                Font,
+                ClientRectangle,
+                p.Accent,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+    }
+
     internal sealed class HotkeyDialog : Form
     {
         public uint SelectedModifiers { get; private set; }
         public uint SelectedKey { get; private set; }
 
-        private readonly Label _previewLabel;
-        private readonly Label _hintLabel;
-        private readonly Button _okButton;
-        private readonly Button _cancelButton;
-        private readonly Button _resetButton;
         private readonly ThemePalette _theme;
+        private readonly HotkeyCaptureBox _captureBox;
+        private readonly Label _hintLabel;
+        private readonly CheckBox _chkCtrl;
+        private readonly CheckBox _chkAlt;
+        private readonly CheckBox _chkShift;
+        private readonly CheckBox _chkWin;
+        private readonly ComboBox _keyCombo;
+        private bool _syncingControls;
 
         public HotkeyDialog(uint currentModifiers, uint currentKey, bool isDark)
         {
@@ -22,127 +112,349 @@ namespace BlinkNote
             SelectedKey = currentKey;
             _theme = ThemePalette.ForMode(isDark);
 
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
             Text = "设置全局呼出快捷键";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(340, 175);
             BackColor = _theme.WindowBg;
             ForeColor = _theme.TextPrimary;
-            KeyPreview = true;
             Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
+            ImeMode = ImeMode.Disable;
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+
+            TableLayoutPanel root = new TableLayoutPanel
+            {
+                ColumnCount = 1,
+                RowCount = 5,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(18, 16, 18, 16),
+                BackColor = _theme.WindowBg
+            };
 
             Label titleLabel = new Label
             {
-                Text = "请直接按下想要的组合键（需包含 Ctrl / Alt / Shift / Win）：",
-                Location = new Point(18, 16),
-                Size = new Size(304, 24),
-                ForeColor = _theme.TextMuted
+                Text = "点击下方输入框直接按下组合键，或使用下方选项手动设置：",
+                AutoSize = true,
+                MaximumSize = new Size(420, 0),
+                ForeColor = _theme.TextPrimary,
+                Margin = new Padding(0, 0, 0, 10)
             };
 
-            _previewLabel = new Label
+            _captureBox = new HotkeyCaptureBox
             {
-                Text = AppConfig.FormatHotkey(SelectedModifiers, (Keys)SelectedKey),
-                Location = new Point(18, 46),
-                Size = new Size(304, 42),
-                TextAlign = ContentAlignment.MiddleCenter,
-                Font = new Font("Segoe UI", 13f, FontStyle.Bold),
-                BackColor = _theme.TabActiveBg,
-                ForeColor = _theme.Accent,
-                BorderStyle = BorderStyle.FixedSingle
+                Palette = _theme,
+                Font = new Font("Segoe UI", 13.5f, FontStyle.Bold),
+                Size = new Size(380, 48),
+                MinimumSize = new Size(380, 48),
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 0, 12)
             };
+
+            // Manual modifier + key picker row (always synced with capture box)
+            FlowLayoutPanel pickerRow = new FlowLayoutPanel
+            {
+                FlowDirection = FlowDirection.LeftToRight,
+                AutoSize = true,
+                WrapContents = false,
+                Margin = new Padding(0, 0, 0, 8)
+            };
+
+            _chkCtrl = CreateModCheckBox("Ctrl");
+            _chkAlt = CreateModCheckBox("Alt");
+            _chkShift = CreateModCheckBox("Shift");
+            _chkWin = CreateModCheckBox("Win");
+
+            Label plusLbl = new Label
+            {
+                Text = "+",
+                AutoSize = true,
+                ForeColor = _theme.TextMuted,
+                Margin = new Padding(4, 5, 6, 0)
+            };
+
+            _keyCombo = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Width = 96,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = _theme.TabActiveBg,
+                ForeColor = _theme.TextPrimary,
+                Font = new Font("Segoe UI", 9.5f),
+                Margin = new Padding(0, 1, 0, 0)
+            };
+            PopulateKeyCombo();
+            _keyCombo.SelectedIndexChanged += OnManualControlChanged;
+
+            pickerRow.Controls.Add(_chkCtrl);
+            pickerRow.Controls.Add(_chkAlt);
+            pickerRow.Controls.Add(_chkShift);
+            pickerRow.Controls.Add(_chkWin);
+            pickerRow.Controls.Add(plusLbl);
+            pickerRow.Controls.Add(_keyCombo);
 
             _hintLabel = new Label
             {
-                Text = "示例：Alt + Q、Alt + ~、Ctrl + Alt + N",
-                Location = new Point(18, 95),
-                Size = new Size(304, 20),
+                Text = "推荐：Alt + Q、Alt + ~、Ctrl + Alt + N（需至少勾选一个修饰键）",
+                AutoSize = true,
+                MaximumSize = new Size(420, 0),
                 ForeColor = _theme.TextMuted,
-                Font = new Font("Microsoft YaHei UI", 8.5f)
+                Font = new Font("Microsoft YaHei UI", 8.5f),
+                Margin = new Padding(0, 2, 0, 14)
             };
 
-            _resetButton = CreateFlatButton("恢复默认", new Point(18, 128), new Size(84, 30), false);
-            _resetButton.Click += delegate
+            // Buttons row
+            TableLayoutPanel btnRow = new TableLayoutPanel
+            {
+                ColumnCount = 4,
+                RowCount = 1,
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                Margin = new Padding(0)
+            };
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            Button resetBtn = CreateFlatButton("恢复默认", false);
+            resetBtn.Click += delegate
             {
                 SelectedModifiers = NativeMethods.MOD_ALT;
                 SelectedKey = (uint)Keys.Q;
-                UpdatePreview("已恢复默认快捷键");
+                SyncControlsFromSelection("已恢复默认快捷键 Alt + Q");
+                _captureBox.Focus();
             };
 
-            _cancelButton = CreateFlatButton("取消", new Point(156, 128), new Size(78, 30), false);
-            _cancelButton.DialogResult = DialogResult.Cancel;
+            Button cancelBtn = CreateFlatButton("取消", false);
+            cancelBtn.Margin = new Padding(0, 0, 8, 0);
+            cancelBtn.DialogResult = DialogResult.Cancel;
 
-            _okButton = CreateFlatButton("确定", new Point(244, 128), new Size(78, 30), true);
-            _okButton.DialogResult = DialogResult.OK;
+            Button okBtn = CreateFlatButton("确定", true);
+            okBtn.Click += delegate
+            {
+                if (SelectedModifiers == 0)
+                {
+                    _hintLabel.Text = "请至少搭配 Ctrl、Alt、Shift 或 Win 中任意一个键";
+                    _hintLabel.ForeColor = _theme.SavingDot;
+                    return;
+                }
+                DialogResult = DialogResult.OK;
+                Close();
+            };
 
-            Controls.Add(titleLabel);
-            Controls.Add(_previewLabel);
-            Controls.Add(_hintLabel);
-            Controls.Add(_resetButton);
-            Controls.Add(_cancelButton);
-            Controls.Add(_okButton);
+            btnRow.Controls.Add(resetBtn, 0, 0);
+            btnRow.Controls.Add(cancelBtn, 2, 0);
+            btnRow.Controls.Add(okBtn, 3, 0);
 
-            NativeMethods.ApplyWin11WindowStyle(Handle, isDark, _theme.DwmBorderColorRef);
+            root.Controls.Add(titleLabel, 0, 0);
+            root.Controls.Add(_captureBox, 0, 1);
+            root.Controls.Add(pickerRow, 0, 2);
+            root.Controls.Add(_hintLabel, 0, 3);
+            root.Controls.Add(btnRow, 0, 4);
+
+            Controls.Add(root);
+
+            SyncControlsFromSelection("按下组合键即可录入，点击「确定」保存生效");
+
+            Shown += delegate { _captureBox.Focus(); };
         }
 
-        private Button CreateFlatButton(string text, Point location, Size size, bool primary)
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            NativeMethods.DisableIme(Handle);
+            NativeMethods.ApplyWin11WindowStyle(Handle, _theme == ThemePalette.Dark, _theme.DwmBorderColorRef);
+        }
+
+        private CheckBox CreateModCheckBox(string text)
+        {
+            CheckBox cb = new CheckBox
+            {
+                Text = text,
+                AutoSize = true,
+                ForeColor = _theme.TextPrimary,
+                Font = new Font("Segoe UI", 9.2f),
+                Margin = new Padding(0, 4, 10, 0),
+                Cursor = Cursors.Hand
+            };
+            cb.CheckedChanged += OnManualControlChanged;
+            return cb;
+        }
+
+        private Button CreateFlatButton(string text, bool primary)
         {
             Button btn = new Button
             {
                 Text = text,
-                Location = location,
-                Size = size,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(80, 32),
+                Padding = new Padding(10, 2, 10, 2),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = primary ? _theme.Accent : _theme.TabActiveBg,
                 ForeColor = primary ? Color.White : _theme.TextPrimary,
-                Cursor = Cursors.Hand,
-                TabStop = false
+                Cursor = Cursors.Hand
             };
             btn.FlatAppearance.BorderColor = primary ? _theme.Accent : _theme.Border;
             btn.FlatAppearance.BorderSize = 1;
             return btn;
         }
 
-        protected override void OnKeyDown(KeyEventArgs e)
+        private void PopulateKeyCombo()
         {
-            e.SuppressKeyPress = true;
-            e.Handled = true;
+            List<Keys> keys = new List<Keys>();
+            for (Keys k = Keys.A; k <= Keys.Z; k++) keys.Add(k);
+            for (Keys k = Keys.D0; k <= Keys.D9; k++) keys.Add(k);
+            keys.Add(Keys.Oemtilde);
+            keys.Add(Keys.Space);
+            keys.Add(Keys.OemMinus);
+            keys.Add(Keys.Oemplus);
+            keys.Add(Keys.OemOpenBrackets);
+            keys.Add(Keys.OemCloseBrackets);
+            keys.Add(Keys.OemSemicolon);
+            keys.Add(Keys.OemQuotes);
+            keys.Add(Keys.Oemcomma);
+            keys.Add(Keys.OemPeriod);
+            keys.Add(Keys.OemQuestion);
+            for (Keys k = Keys.F1; k <= Keys.F12; k++) keys.Add(k);
+            keys.Add(Keys.Insert);
+            keys.Add(Keys.Home);
+            keys.Add(Keys.End);
 
-            if (e.KeyCode == Keys.Escape && e.Modifiers == Keys.None)
+            foreach (Keys k in keys)
             {
-                DialogResult = DialogResult.Cancel;
-                Close();
-                return;
+                _keyCombo.Items.Add(new KeyOption(k));
             }
+        }
 
-            if (e.KeyCode == Keys.ControlKey || e.KeyCode == Keys.Menu ||
-                e.KeyCode == Keys.ShiftKey || e.KeyCode == Keys.LWin || e.KeyCode == Keys.RWin)
-            {
-                return;
-            }
+        private void OnManualControlChanged(object sender, EventArgs e)
+        {
+            if (_syncingControls) return;
 
             uint mods = 0;
-            if (e.Control) mods |= NativeMethods.MOD_CONTROL;
-            if (e.Alt) mods |= NativeMethods.MOD_ALT;
-            if (e.Shift) mods |= NativeMethods.MOD_SHIFT;
+            if (_chkCtrl.Checked) mods |= NativeMethods.MOD_CONTROL;
+            if (_chkAlt.Checked) mods |= NativeMethods.MOD_ALT;
+            if (_chkShift.Checked) mods |= NativeMethods.MOD_SHIFT;
+            if (_chkWin.Checked) mods |= NativeMethods.MOD_WIN;
+
+            SelectedModifiers = mods;
+            KeyOption opt = _keyCombo.SelectedItem as KeyOption;
+            if (opt != null)
+            {
+                SelectedKey = (uint)opt.Key;
+            }
 
             if (mods == 0)
             {
-                _hintLabel.Text = "请至少搭配 Ctrl、Alt 或 Shift 使用";
-                return;
+                _captureBox.Text = AppConfig.FormatKeyName((Keys)SelectedKey);
+                _hintLabel.Text = "请至少勾选 Ctrl、Alt、Shift 或 Win 中任意一个修饰键";
+                _hintLabel.ForeColor = _theme.SavingDot;
             }
-
-            SelectedModifiers = mods;
-            SelectedKey = (uint)e.KeyCode;
-            UpdatePreview("按下「确定」生效");
+            else
+            {
+                _captureBox.Text = AppConfig.FormatHotkey(SelectedModifiers, (Keys)SelectedKey);
+                _hintLabel.Text = "已选择 " + _captureBox.Text + "，点击「确定」生效";
+                _hintLabel.ForeColor = _theme.TextMuted;
+            }
+            _captureBox.Invalidate();
         }
 
-        private void UpdatePreview(string hint)
+        private void SyncControlsFromSelection(string hint)
         {
-            _previewLabel.Text = AppConfig.FormatHotkey(SelectedModifiers, (Keys)SelectedKey);
-            _hintLabel.Text = hint;
+            _syncingControls = true;
+            try
+            {
+                _chkCtrl.Checked = (SelectedModifiers & NativeMethods.MOD_CONTROL) != 0;
+                _chkAlt.Checked = (SelectedModifiers & NativeMethods.MOD_ALT) != 0;
+                _chkShift.Checked = (SelectedModifiers & NativeMethods.MOD_SHIFT) != 0;
+                _chkWin.Checked = (SelectedModifiers & NativeMethods.MOD_WIN) != 0;
+
+                Keys targetKey = (Keys)SelectedKey;
+                int foundIdx = -1;
+                for (int i = 0; i < _keyCombo.Items.Count; i++)
+                {
+                    KeyOption opt = _keyCombo.Items[i] as KeyOption;
+                    if (opt != null && opt.Key == targetKey)
+                    {
+                        foundIdx = i;
+                        break;
+                    }
+                }
+                if (foundIdx < 0)
+                {
+                    foundIdx = _keyCombo.Items.Add(new KeyOption(targetKey));
+                }
+                _keyCombo.SelectedIndex = foundIdx;
+
+                _captureBox.Text = AppConfig.FormatHotkey(SelectedModifiers, targetKey);
+                _captureBox.Invalidate();
+                _hintLabel.Text = hint;
+                _hintLabel.ForeColor = _theme.TextMuted;
+            }
+            finally
+            {
+                _syncingControls = false;
+            }
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape)
+            {
+                DialogResult = DialogResult.Cancel;
+                Close();
+                return true;
+            }
+
+            // Capture shortcut whenever the capture box is focused (or any modifier+key is pressed outside dropdown)
+            bool hasModifier = (keyData & (Keys.Control | Keys.Alt | Keys.Shift)) != 0;
+            if (_captureBox.Focused || (hasModifier && !_keyCombo.DroppedDown))
+            {
+                Keys key = keyData & Keys.KeyCode;
+
+                if (IsModifierOnlyKey(key) || key == Keys.None || key == Keys.ProcessKey || key == Keys.Packet)
+                {
+                    return true;
+                }
+
+                uint mods = 0;
+                if ((keyData & Keys.Control) != 0) mods |= NativeMethods.MOD_CONTROL;
+                if ((keyData & Keys.Alt) != 0) mods |= NativeMethods.MOD_ALT;
+                if ((keyData & Keys.Shift) != 0) mods |= NativeMethods.MOD_SHIFT;
+
+                if (mods == 0)
+                {
+                    // Allow standalone Enter to confirm only if not inside capture box
+                    if (!_captureBox.Focused)
+                    {
+                        return base.ProcessCmdKey(ref msg, keyData);
+                    }
+                    _hintLabel.Text = "请至少搭配 Ctrl、Alt、Shift（或在下方勾选 Win）使用";
+                    _hintLabel.ForeColor = _theme.SavingDot;
+                    return true;
+                }
+
+                SelectedModifiers = mods;
+                SelectedKey = (uint)key;
+                SyncControlsFromSelection("已录入 " + AppConfig.FormatHotkey(mods, key) + "，点击「确定」生效");
+                return true;
+            }
+
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private static bool IsModifierOnlyKey(Keys key)
+        {
+            return key == Keys.ControlKey || key == Keys.LControlKey || key == Keys.RControlKey ||
+                   key == Keys.Menu || key == Keys.LMenu || key == Keys.RMenu ||
+                   key == Keys.ShiftKey || key == Keys.LShiftKey || key == Keys.RShiftKey ||
+                   key == Keys.LWin || key == Keys.RWin;
         }
     }
 
@@ -150,64 +462,267 @@ namespace BlinkNote
     {
         public string NewTitle { get { return _input.Text.Trim(); } }
         private readonly TextBox _input;
+        private readonly bool _isDark;
+        private readonly ThemePalette _theme;
 
         public RenameTabDialog(string currentTitle, bool isDark)
         {
-            ThemePalette theme = ThemePalette.ForMode(isDark);
+            _isDark = isDark;
+            _theme = ThemePalette.ForMode(isDark);
+
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
             Text = "重命名便签";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(300, 120);
-            BackColor = theme.WindowBg;
-            ForeColor = theme.TextPrimary;
+            BackColor = _theme.WindowBg;
+            ForeColor = _theme.TextPrimary;
             Font = new Font("Microsoft YaHei UI", 9.5f);
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+
+            TableLayoutPanel root = new TableLayoutPanel
+            {
+                ColumnCount = 1,
+                RowCount = 2,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(18, 16, 18, 16)
+            };
 
             _input = new TextBox
             {
                 Text = currentTitle ?? "",
-                Location = new Point(18, 22),
-                Size = new Size(264, 28),
-                BackColor = theme.TabActiveBg,
-                ForeColor = theme.TextPrimary,
-                BorderStyle = BorderStyle.FixedSingle
+                Width = 280,
+                BackColor = _theme.TabActiveBg,
+                ForeColor = _theme.TextPrimary,
+                BorderStyle = BorderStyle.FixedSingle,
+                Margin = new Padding(0, 0, 0, 14)
             };
             _input.SelectAll();
 
-            Button cancelBtn = new Button
+            FlowLayoutPanel btnRow = new FlowLayoutPanel
             {
-                Text = "取消",
-                Location = new Point(128, 70),
-                Size = new Size(72, 30),
-                FlatStyle = FlatStyle.Flat,
-                BackColor = theme.TabActiveBg,
-                ForeColor = theme.TextPrimary,
-                DialogResult = DialogResult.Cancel
+                FlowDirection = FlowDirection.RightToLeft,
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                Margin = new Padding(0)
             };
-            cancelBtn.FlatAppearance.BorderColor = theme.Border;
 
             Button okBtn = new Button
             {
                 Text = "确定",
-                Location = new Point(210, 70),
-                Size = new Size(72, 30),
+                AutoSize = true,
+                MinimumSize = new Size(76, 32),
+                Padding = new Padding(8, 2, 8, 2),
                 FlatStyle = FlatStyle.Flat,
-                BackColor = theme.Accent,
+                BackColor = _theme.Accent,
                 ForeColor = Color.White,
-                DialogResult = DialogResult.OK
+                DialogResult = DialogResult.OK,
+                Cursor = Cursors.Hand
             };
-            okBtn.FlatAppearance.BorderColor = theme.Accent;
+            okBtn.FlatAppearance.BorderColor = _theme.Accent;
 
-            Controls.Add(_input);
-            Controls.Add(cancelBtn);
-            Controls.Add(okBtn);
+            Button cancelBtn = new Button
+            {
+                Text = "取消",
+                AutoSize = true,
+                MinimumSize = new Size(76, 32),
+                Padding = new Padding(8, 2, 8, 2),
+                Margin = new Padding(0, 0, 8, 0),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = _theme.TabActiveBg,
+                ForeColor = _theme.TextPrimary,
+                DialogResult = DialogResult.Cancel,
+                Cursor = Cursors.Hand
+            };
+            cancelBtn.FlatAppearance.BorderColor = _theme.Border;
+
+            btnRow.Controls.Add(okBtn);
+            btnRow.Controls.Add(cancelBtn);
+
+            root.Controls.Add(_input, 0, 0);
+            root.Controls.Add(btnRow, 0, 1);
+            Controls.Add(root);
 
             AcceptButton = okBtn;
             CancelButton = cancelBtn;
+        }
 
-            NativeMethods.ApplyWin11WindowStyle(Handle, isDark, theme.DwmBorderColorRef);
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            NativeMethods.ApplyWin11WindowStyle(Handle, _isDark, _theme.DwmBorderColorRef);
+        }
+    }
+
+    internal sealed class FirstRunDialog : Form
+    {
+        public string SelectedNotesDir { get; private set; }
+        public bool PathChanged { get; private set; }
+
+        private readonly bool _isDark;
+        private readonly ThemePalette _theme;
+        private readonly TextBox _pathBox;
+
+        public FirstRunDialog(string currentNotesDir, string hotkeyText, bool isDark)
+        {
+            SelectedNotesDir = currentNotesDir;
+            PathChanged = false;
+            _isDark = isDark;
+            _theme = ThemePalette.ForMode(isDark);
+
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Text = "欢迎使用 瞬笺 BlinkNote";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = _theme.WindowBg;
+            ForeColor = _theme.TextPrimary;
+            Font = new Font("Microsoft YaHei UI", 9.5f);
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+
+            TableLayoutPanel root = new TableLayoutPanel
+            {
+                ColumnCount = 1,
+                RowCount = 5,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(20, 18, 20, 18)
+            };
+
+            Label heading = new Label
+            {
+                Text = "首次使用提示：笔记自动存放位置",
+                AutoSize = true,
+                Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold),
+                ForeColor = _theme.TextPrimary,
+                Margin = new Padding(0, 0, 0, 8)
+            };
+
+            Label desc = new Label
+            {
+                Text = "瞬笺会自动把你写的内容实时保存为本地纯文本（.txt），无需手动保存，也随时可备份或更换位置：",
+                AutoSize = true,
+                MaximumSize = new Size(430, 0),
+                ForeColor = _theme.TextMuted,
+                Margin = new Padding(0, 0, 0, 10)
+            };
+
+            _pathBox = new TextBox
+            {
+                Text = currentNotesDir,
+                ReadOnly = true,
+                Width = 420,
+                BackColor = _theme.TabActiveBg,
+                ForeColor = _theme.TextPrimary,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Segoe UI", 9.5f),
+                Margin = new Padding(0, 0, 0, 10)
+            };
+
+            Label tips = new Label
+            {
+                Text = string.Format("• 全局呼出 / 隐藏：{0}（点击右下角可随时修改）\r\n• 写完按 Esc 立刻藏回系统托盘，平时不占桌面", hotkeyText),
+                AutoSize = true,
+                MaximumSize = new Size(430, 0),
+                ForeColor = _theme.TextMuted,
+                Font = new Font("Microsoft YaHei UI", 8.8f),
+                Margin = new Padding(0, 0, 0, 16)
+            };
+
+            TableLayoutPanel btnRow = new TableLayoutPanel
+            {
+                ColumnCount = 4,
+                RowCount = 1,
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                Margin = new Padding(0)
+            };
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            btnRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            Button changeBtn = CreateButton("更改存放路径...", false);
+            changeBtn.Margin = new Padding(0, 0, 8, 0);
+            changeBtn.Click += delegate
+            {
+                using (FolderBrowserDialog fbd = new FolderBrowserDialog())
+                {
+                    fbd.Description = "选择瞬笺笔记（.txt）的存放文件夹";
+                    fbd.SelectedPath = Directory.Exists(SelectedNotesDir) ? SelectedNotesDir : AppConfig.DefaultNotesDir;
+                    fbd.ShowNewFolderButton = true;
+                    if (fbd.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(fbd.SelectedPath))
+                    {
+                        SelectedNotesDir = fbd.SelectedPath;
+                        PathChanged = true;
+                        _pathBox.Text = SelectedNotesDir;
+                    }
+                }
+            };
+
+            Button openBtn = CreateButton("打开目录", false);
+            openBtn.Click += delegate
+            {
+                try
+                {
+                    Directory.CreateDirectory(SelectedNotesDir);
+                    Process.Start("explorer.exe", SelectedNotesDir);
+                }
+                catch
+                {
+                }
+            };
+
+            Button okBtn = CreateButton("知道了，开始使用", true);
+            okBtn.DialogResult = DialogResult.OK;
+
+            btnRow.Controls.Add(changeBtn, 0, 0);
+            btnRow.Controls.Add(openBtn, 1, 0);
+            btnRow.Controls.Add(okBtn, 3, 0);
+
+            root.Controls.Add(heading, 0, 0);
+            root.Controls.Add(desc, 0, 1);
+            root.Controls.Add(_pathBox, 0, 2);
+            root.Controls.Add(tips, 0, 3);
+            root.Controls.Add(btnRow, 0, 4);
+
+            Controls.Add(root);
+            AcceptButton = okBtn;
+            CancelButton = okBtn;
+        }
+
+        private Button CreateButton(string text, bool primary)
+        {
+            Button btn = new Button
+            {
+                Text = text,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(84, 32),
+                Padding = new Padding(10, 2, 10, 2),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = primary ? _theme.Accent : _theme.TabActiveBg,
+                ForeColor = primary ? Color.White : _theme.TextPrimary,
+                Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderColor = primary ? _theme.Accent : _theme.Border;
+            btn.FlatAppearance.BorderSize = 1;
+            return btn;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            NativeMethods.ApplyWin11WindowStyle(Handle, _isDark, _theme.DwmBorderColorRef);
         }
     }
 }

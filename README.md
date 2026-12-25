@@ -28,9 +28,10 @@
 
 ## 数据存放位置
 
-- 配置文件：`%AppData%\BlinkNote\config.ini`
-- 笔记纯文本：`%AppData%\BlinkNote\notes\*.txt`
-- 支持通过环境变量 `BLINKNOTE_DATA_DIR` 自定义存储目录
+- 首次启动会自动弹出存放路径提示，并支持随时一键更改存放目录（托盘 / 菜单 →「更改笔记存放路径...」）
+- 默认配置文件：`%AppData%\BlinkNote\config.ini`
+- 默认笔记纯文本：`%AppData%\BlinkNote\notes\*.txt`
+- 也支持通过环境变量 `BLINKNOTE_DATA_DIR` 自定义配置与数据目录
 
 ## 本地编译与自动发版
 

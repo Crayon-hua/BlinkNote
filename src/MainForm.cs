@@ -206,7 +206,7 @@ namespace BlinkNote
             _activateMsg = activateMsg;
             _startSilent = startSilent;
             _config = AppConfig.Load();
-            _store = new NoteStore();
+            _store = new NoteStore(_config.ResolvedNotesDir);
             _store.Load();
             _theme = ThemePalette.ForMode(_config.DarkMode);
 
@@ -448,6 +448,7 @@ namespace BlinkNote
             _miAutoStart = new ToolStripMenuItem("开机自动启动", null, delegate { ToggleAutoStart(); });
 
             ToolStripMenuItem miOpenFolder = new ToolStripMenuItem("打开笔记文件夹", null, delegate { OpenNotesFolder(); });
+            ToolStripMenuItem miChangeFolder = new ToolStripMenuItem("更改笔记存放路径...", null, delegate { ChangeNotesFolder(); });
             ToolStripMenuItem miExit = new ToolStripMenuItem("退出瞬笺", null, delegate { ExitApplication(); });
 
             _appMenu.Items.Add(_miShowHide);
@@ -462,6 +463,7 @@ namespace BlinkNote
             _appMenu.Items.Add(_miAutoStart);
             _appMenu.Items.Add(new ToolStripSeparator());
             _appMenu.Items.Add(miOpenFolder);
+            _appMenu.Items.Add(miChangeFolder);
             _appMenu.Items.Add(miExit);
             _appMenu.Opening += delegate { SyncMenuStates(); };
 
@@ -510,6 +512,35 @@ namespace BlinkNote
             else
             {
                 FocusEditorEnd();
+                if (!_config.FirstRunNotified)
+                {
+                    BeginInvoke(new Action(MaybeShowFirstRunPrompt));
+                }
+            }
+        }
+
+        private void MaybeShowFirstRunPrompt()
+        {
+            if (_config.FirstRunNotified) return;
+
+            _modalOpen = true;
+            try
+            {
+                using (FirstRunDialog dlg = new FirstRunDialog(_store.NotesDir, _config.GetHotkeyDisplayString(), _config.DarkMode))
+                {
+                    dlg.ShowDialog(this);
+                    if (dlg.PathChanged && !string.IsNullOrWhiteSpace(dlg.SelectedNotesDir))
+                    {
+                        ApplyNewNotesFolder(dlg.SelectedNotesDir, true);
+                    }
+                }
+                _config.FirstRunNotified = true;
+                _config.Save();
+            }
+            finally
+            {
+                _modalOpen = false;
+                if (Visible) FocusEditorEnd();
             }
         }
 
@@ -1010,6 +1041,10 @@ namespace BlinkNote
             string state = _isSaving ? "保存中..." : "已保存";
             _statusLabel.Text = string.Format("{0} · {1} 字", state, chars);
             _hotkeyLabel.Text = _config.GetHotkeyDisplayString() + " 呼出";
+            if (_toolTip != null && _store != null)
+            {
+                _toolTip.SetToolTip(_statusLabel, "笔记保存目录：" + _store.NotesDir);
+            }
         }
 
         private void ApplyTheme()
@@ -1078,6 +1113,7 @@ namespace BlinkNote
             NativeMethods.ForceForeground(Handle);
             Activate();
             FocusEditorEnd();
+            MaybeShowFirstRunPrompt();
         }
 
         private void FocusEditorEnd()
@@ -1124,6 +1160,7 @@ namespace BlinkNote
 
         private void OpenHotkeySettings()
         {
+            if (!Visible) ShowAndFocus();
             _modalOpen = true;
             UnregisterGlobalHotkey();
             try
@@ -1214,12 +1251,53 @@ namespace BlinkNote
         {
             try
             {
-                Directory.CreateDirectory(AppConfig.NotesDir);
-                Process.Start("explorer.exe", AppConfig.NotesDir);
+                Directory.CreateDirectory(_store.NotesDir);
+                Process.Start("explorer.exe", _store.NotesDir);
             }
             catch
             {
             }
+        }
+
+        private void ChangeNotesFolder()
+        {
+            if (!Visible) ShowAndFocus();
+            _modalOpen = true;
+            try
+            {
+                using (FolderBrowserDialog fbd = new FolderBrowserDialog())
+                {
+                    fbd.Description = "选择新的笔记存放文件夹（现有笔记会自动复制过去）";
+                    fbd.SelectedPath = Directory.Exists(_store.NotesDir) ? _store.NotesDir : AppConfig.DefaultNotesDir;
+                    fbd.ShowNewFolderButton = true;
+                    if (fbd.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(fbd.SelectedPath))
+                    {
+                        ApplyNewNotesFolder(fbd.SelectedPath, true);
+                        MessageBox.Show(
+                            this,
+                            "笔记存放路径已更改为：\r\n" + _store.NotesDir,
+                            "存放路径已更新",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Information);
+                    }
+                }
+            }
+            finally
+            {
+                _modalOpen = false;
+                if (Visible) _editor.Focus();
+            }
+        }
+
+        private void ApplyNewNotesFolder(string newDir, bool copyExisting)
+        {
+            SaveActiveNoteNow();
+            _store.ChangeDirectory(newDir, copyExisting);
+            _config.CustomNotesDir = newDir;
+            _activeNote = null;
+            SelectInitialNote();
+            _config.Save();
+            UpdateStatusText();
         }
 
         private void SaveWindowBounds()

@@ -43,16 +43,16 @@ namespace BlinkNote
             HeaderBg = Color.FromArgb(243, 244, 247),
             FooterBg = Color.FromArgb(243, 244, 247),
             EditorBg = Color.FromArgb(252, 252, 253),
-            TextPrimary = Color.FromArgb(30, 34, 42),
-            TextMuted = Color.FromArgb(118, 126, 140),
+            TextPrimary = Color.FromArgb(24, 28, 36),
+            TextMuted = Color.FromArgb(92, 100, 115),
             TabActiveBg = Color.FromArgb(255, 255, 255),
             TabHoverBg = Color.FromArgb(234, 236, 241),
             ButtonHoverBg = Color.FromArgb(228, 231, 237),
             Accent = Color.FromArgb(45, 114, 235),
-            Border = Color.FromArgb(218, 222, 230),
+            Border = Color.FromArgb(204, 210, 220),
             SavedDot = Color.FromArgb(40, 168, 98),
             SavingDot = Color.FromArgb(225, 155, 35),
-            DwmBorderColorRef = 0x00E6DEDA // COLORREF 0x00BBGGRR for (218, 222, 230)
+            DwmBorderColorRef = 0x00DCD2CC // COLORREF 0x00BBGGRR for (204, 210, 220)
         };
 
         public static ThemePalette ForMode(bool isDark)

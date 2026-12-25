@@ -100,6 +100,23 @@ namespace BlinkNote
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool DestroyIcon(IntPtr hIcon);
 
+        [DllImport("imm32.dll")]
+        public static extern IntPtr ImmAssociateContext(IntPtr hWnd, IntPtr hIMC);
+
+        public static void DisableIme(IntPtr handle)
+        {
+            try
+            {
+                if (handle != IntPtr.Zero)
+                {
+                    ImmAssociateContext(handle, IntPtr.Zero);
+                }
+            }
+            catch
+            {
+            }
+        }
+
         public static void EnablePerMonitorDpi()
         {
             try

@@ -23,15 +23,46 @@ namespace BlinkNote
 
     internal sealed class NoteStore
     {
-        private readonly string _notesDir;
-        private readonly string _indexPath;
+        private string _notesDir;
+        private string _indexPath;
         public List<NoteItem> Notes { get; private set; }
+        public string NotesDir { get { return _notesDir; } }
 
-        public NoteStore()
+        public NoteStore(string notesDir)
         {
-            _notesDir = AppConfig.NotesDir;
+            _notesDir = notesDir;
             _indexPath = Path.Combine(_notesDir, "_tabs.tsv");
             Notes = new List<NoteItem>();
+        }
+
+        public void ChangeDirectory(string newDir, bool copyExisting)
+        {
+            if (string.IsNullOrWhiteSpace(newDir)) return;
+            string oldDir = _notesDir;
+            SaveAllDirty();
+            Directory.CreateDirectory(newDir);
+
+            if (copyExisting && !string.Equals(Path.GetFullPath(oldDir), Path.GetFullPath(newDir), StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (NoteItem item in Notes)
+                {
+                    string target = Path.Combine(newDir, item.Id + ".txt");
+                    if (!File.Exists(target))
+                    {
+                        try { File.WriteAllText(target, item.Content ?? "", new System.Text.UTF8Encoding(false)); } catch { }
+                    }
+                }
+                string oldIndex = Path.Combine(oldDir, "_tabs.tsv");
+                string newIndex = Path.Combine(newDir, "_tabs.tsv");
+                if (File.Exists(oldIndex) && !File.Exists(newIndex))
+                {
+                    try { File.Copy(oldIndex, newIndex, false); } catch { }
+                }
+            }
+
+            _notesDir = newDir;
+            _indexPath = Path.Combine(_notesDir, "_tabs.tsv");
+            Load();
         }
 
         public void Load()

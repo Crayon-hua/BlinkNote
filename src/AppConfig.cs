@@ -25,6 +25,8 @@ namespace BlinkNote
         public int WindowHeight { get; set; }
         public string ActiveNoteId { get; set; }
         public double Opacity { get; set; }
+        public string CustomNotesDir { get; set; }
+        public bool FirstRunNotified { get; set; }
 
         public static string DataDir
         {
@@ -37,9 +39,21 @@ namespace BlinkNote
             }
         }
 
-        public static string NotesDir
+        public static string DefaultNotesDir
         {
             get { return Path.Combine(DataDir, "notes"); }
+        }
+
+        public string ResolvedNotesDir
+        {
+            get
+            {
+                if (!string.IsNullOrWhiteSpace(CustomNotesDir))
+                {
+                    return CustomNotesDir.Trim();
+                }
+                return DefaultNotesDir;
+            }
         }
 
         public static string ConfigPath
@@ -61,6 +75,8 @@ namespace BlinkNote
             WindowHeight = 360;
             ActiveNoteId = "";
             Opacity = 0.98;
+            CustomNotesDir = "";
+            FirstRunNotified = false;
         }
 
         public static bool DetectSystemDarkMode()
@@ -121,6 +137,8 @@ namespace BlinkNote
                     else if (k == "WindowWidth" && int.TryParse(v, out iVal) && iVal >= 300) cfg.WindowWidth = iVal;
                     else if (k == "WindowHeight" && int.TryParse(v, out iVal) && iVal >= 220) cfg.WindowHeight = iVal;
                     else if (k == "ActiveNoteId") cfg.ActiveNoteId = v;
+                    else if (k == "CustomNotesDir") cfg.CustomNotesDir = v;
+                    else if (k == "FirstRunNotified" && bool.TryParse(v, out bVal)) cfg.FirstRunNotified = bVal;
                     else if (k == "Opacity" && double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out dVal))
                     {
                         if (dVal >= 0.65 && dVal <= 1.0) cfg.Opacity = dVal;
@@ -151,6 +169,8 @@ namespace BlinkNote
                 sb.AppendLine("WindowWidth=" + WindowWidth);
                 sb.AppendLine("WindowHeight=" + WindowHeight);
                 sb.AppendLine("ActiveNoteId=" + (ActiveNoteId ?? ""));
+                sb.AppendLine("CustomNotesDir=" + (CustomNotesDir ?? ""));
+                sb.AppendLine("FirstRunNotified=" + FirstRunNotified);
                 sb.AppendLine("Opacity=" + Opacity.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
                 File.WriteAllText(ConfigPath, sb.ToString(), new UTF8Encoding(false));
             }
@@ -175,7 +195,7 @@ namespace BlinkNote
             return string.Join(" + ", parts.ToArray());
         }
 
-        private static string FormatKeyName(Keys key)
+        public static string FormatKeyName(Keys key)
         {
             switch (key)
             {
